@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/identity"
@@ -49,8 +48,9 @@ func buildMarketplaceSpend(ctx context.Context, c *provider.Client, d *deploymen
 	if err != nil {
 		return "", err
 	}
-	if now == 0 {
-		now = time.Now().UnixMilli()
+	now, err = chain.EscrowTime(now)
+	if err != nil {
+		return "", fmt.Errorf("Could not read the chain clock from the node: %s", escrowNodeFailure(err))
 	}
 	keyHash := wallet.String()
 	var plan escrowSpendPlan

@@ -11,6 +11,8 @@ import (
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/server"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 type discoveredAdvert struct {
@@ -47,7 +49,7 @@ func discoverAgents(c *provider.Client) server.Handler {
 		if args.Limit != nil {
 			limit = *args.Limit
 		}
-		found := groupAgents(rows, strings.ToLower(args.Capability), limit)
+		found := groupAgents(rows, args.Capability, limit)
 		filter := ""
 		if args.Capability != "" {
 			filter = ` with a capability matching "` + render.Cell(args.Capability, 80) + `"`
@@ -62,8 +64,13 @@ func discoverAgents(c *provider.Client) server.Handler {
 func groupAgents(rows []marketplace.SupplierRow, wanted string, limit int) []discoveredAgent {
 	found := []discoveredAgent{}
 	groups := make(map[string]int)
+	var lower cases.Caser
+	if wanted != "" {
+		lower = cases.Lower(language.Und)
+		wanted = lower.String(wanted)
+	}
 	for _, row := range rows {
-		if wanted != "" && !strings.Contains(strings.ToLower(row.Capability), wanted) {
+		if wanted != "" && !strings.Contains(lower.String(row.Capability), wanted) {
 			continue
 		}
 		key := row.AgentID

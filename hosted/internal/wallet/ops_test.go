@@ -54,11 +54,11 @@ func TestWalletOpsExactBalance(t *testing.T) {
 			t.Errorf("incorrect balance query: %+v", input)
 		}
 		fmt.Fprintf(w, `{"result":[%s,%s]}`,
-			opsUTxO(hash, 0, fmt.Sprintf(`{"ada":{"lovelace":18446744073709551615},%q:{"41504558":9007199254740993,"":2}}`, policy)),
+			opsUTxO(hash, 0, fmt.Sprintf(`{"ada":{"lovelace":18446744073709551615},%q:{"41504558":9007199254740993,"":2,"ffff":4,"ff":3}}`, policy)),
 			opsUTxO(hash, 1, fmt.Sprintf(`{"ada":{"lovelace":18446744073709551615},%q:{"41504558":"7"}}`, policy)))
 	})
 	got := callOps(t, c, "get_balance", fmt.Sprintf(`{"address":%q}`, opsAddress))
-	want := "AP3X Balance: 36893488147419.103230 AP3X\nUTxO Count: 2\n\nToken Holdings (2):\n9007199254741000 APEX (Policy: bbbbbbbb...)\n2 " + policy + " (Policy: bbbbbbbb...)"
+	want := "AP3X Balance: 36893488147419.103230 AP3X\nUTxO Count: 2\n\nToken Holdings (4):\n9007199254741000 APEX (Policy: bbbbbbbb...)\n4 �� (Policy: bbbbbbbb...)\n3 � (Policy: bbbbbbbb...)\n2 " + policy + " (Policy: bbbbbbbb...)"
 	if !strings.Contains(got, want) {
 		t.Fatalf("unexpected balance:\n%s", got)
 	}

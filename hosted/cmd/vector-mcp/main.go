@@ -82,7 +82,10 @@ func serve() error {
 	if len(tools) != 87 {
 		return fmt.Errorf("incomplete tool set: registered %d of 87", len(tools))
 	}
-	h, err := server.New(os.Getenv, tools)
+	h, err := server.New(os.LookupEnv, tools, map[string]server.QueuePolicy{
+		"vector_await_transaction":    wallet.ConfirmationQueue,
+		"vector_marketplace_send_job": marketplace.SendQueue,
+	})
 	if err != nil {
 		return err
 	}
@@ -96,7 +99,10 @@ func serve() error {
 		return fmt.Errorf("cannot bind metrics listener: %w", err)
 	}
 	defer private.Close()
-	metrics := http.Server{Handler: http.HandlerFunc(h.Metrics), ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
+	control := http.NewServeMux()
+	control.HandleFunc("/metrics", h.Metrics)
+	control.Handle("GET /readyz", readiness(client, d))
+	metrics := http.Server{Handler: control, ReadTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second}
 	defer metrics.Close()
 	srv := http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -6,15 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
 )
@@ -55,16 +54,8 @@ type koiosAdvertRow struct {
 var advertFieldError = regexp.MustCompile(`^advert\.\w+: `)
 
 func parseAdvertRef(ref string) (escrowOutputRef, error) {
-	trimmed := strings.TrimFunc(ref, func(r rune) bool {
-		return r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r)
-	})
-	hash, index, found := strings.Cut(trimmed, "#")
-	if found {
-		if n, err := strconv.ParseUint(index, 10, 32); err == nil {
-			if parsed, ok := newEscrowOutputRef(hash, uint32(n)); ok {
-				return parsed, nil
-			}
-		}
+	if parsed, ok := parseEscrowRef(ref); ok {
+		return parsed, nil
 	}
 	return escrowOutputRef{}, refuseAdvert("Invalid out ref %q: expected <64-hex txid>#<index>", ref)
 }
@@ -154,9 +145,10 @@ func readHireableAdvert(ctx context.Context, c *provider.Client, d *deployment.D
 		if errors.As(err, &refusal) {
 			return advertRead{}, err
 		}
-		return advertRead{}, fmt.Errorf("Could not read advert %s: %w", strings.TrimSpace(ref), err)
+		return advertRead{}, fmt.Errorf("Could not read advert %s: %w", ledger.Trim(ref), err)
 	}
 	if read.Spent == nil {
+		observe.Fail(ctx)
 		return advertRead{}, refuseAdvert("Koios did not report whether advert %s is unspent; refusing to hire it.", read.Ref)
 	}
 	if *read.Spent {
@@ -295,6 +287,7 @@ func TxInputCreds(ctx context.Context, c *provider.Client, txHash string) ([]str
 			} `json:"payment_addr"`
 		}
 		if json.Unmarshal(row.Inputs, &inputs) != nil || len(inputs) == 0 {
+			observe.Fail(ctx)
 			return nil, errors.New("Koios tx_info: response has no inputs")
 		}
 		creds := make([]string, 0, len(inputs))
@@ -309,31 +302,21 @@ func TxInputCreds(ctx context.Context, c *provider.Client, txHash string) ([]str
 	return nil, errors.New("Koios tx_info: transaction not found")
 }
 
+type marketKoiosError struct {
+	route string
+	cause error
+}
+
+func (e *marketKoiosError) Error() string { return provider.KoiosFailure(e.route, e.cause) }
+func (e *marketKoiosError) Unwrap() error { return e.cause }
+
 func marketKoiosList[T any](ctx context.Context, c *provider.Client, route string, body any) ([]T, error) {
 	ctx, cancel := context.WithTimeout(ctx, koiosTimeout)
 	defer cancel()
 	var rows []T
-	err := c.Koios(ctx, route, body, &rows)
-	if err == nil {
-		return rows, nil
+	if err := c.Koios(ctx, route, body, &rows); err != nil {
+		name, _, _ := strings.Cut(route, "?")
+		return nil, &marketKoiosError{name, err}
 	}
-	op := "Koios " + route
-	message := err.Error()
-	var wrongType *json.UnmarshalTypeError
-	if message == op+": null response" || errors.As(err, &wrongType) && wrongType.Field == "" && wrongType.Type.Kind() == reflect.Slice {
-		return nil, fmt.Errorf("%s: Koios returned a non-list response", op)
-	}
-	if status, ok := strings.CutPrefix(message, op+": HTTP "); ok {
-		return nil, fmt.Errorf("%s answered %s", op, status)
-	}
-	if indexerTimedOut(err) {
-		if message == op+": could not read response" {
-			return nil, fmt.Errorf("%s: the answer timed out before it was read in full", op)
-		}
-		return nil, fmt.Errorf("%s: request timed out", op)
-	}
-	if message == op+": invalid response" || message == op+": could not read response" {
-		return nil, fmt.Errorf("%s: response was not valid JSON", op)
-	}
-	return nil, err
+	return rows, nil
 }

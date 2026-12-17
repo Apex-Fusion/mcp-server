@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 )
 
@@ -63,8 +64,7 @@ func (r koiosEscrowRow) escrowDatum(identity bool) (escrowDatum, error) {
 }
 
 func readEscrowKoiosRoot(ctx context.Context, c *provider.Client, ref escrowOutputRef) (koiosEscrowRow, error) {
-	var rows []koiosEscrowRow
-	err := c.Koios(ctx, "utxo_info", map[string]any{"_utxo_refs": []string{ref.String()}, "_extended": true}, &rows)
+	rows, err := marketKoiosList[koiosEscrowRow](ctx, c, "utxo_info", map[string]any{"_utxo_refs": []string{ref.String()}, "_extended": true})
 	if err != nil {
 		return koiosEscrowRow{}, fmt.Errorf("Could not read escrow %s: %w", ref, err)
 	}
@@ -72,6 +72,7 @@ func readEscrowKoiosRoot(ctx context.Context, c *provider.Client, ref escrowOutp
 	for i, row := range rows {
 		if at, ok := row.ref(); ok && at == ref {
 			if found >= 0 {
+				observe.Fail(ctx)
 				return koiosEscrowRow{}, fmt.Errorf("Koios utxo_info returned more than one row for escrow %s.", ref)
 			}
 			found = i
@@ -95,8 +96,8 @@ func readEscrowCandidates(ctx context.Context, c *provider.Client, root escrowCa
 		limit := min(escrowPageSize, escrowRowLimit-offset)
 		query.Set("offset", strconv.Itoa(offset))
 		query.Set("limit", strconv.Itoa(limit))
-		var page []koiosEscrowRow
-		if err := c.Koios(ctx, "credential_utxos?"+query.Encode(), body, &page); err != nil {
+		page, err := marketKoiosList[koiosEscrowRow](ctx, c, "credential_utxos?"+query.Encode(), body)
+		if err != nil {
 			return nil, err
 		}
 		offset += len(page)
@@ -160,10 +161,10 @@ func readEscrowInputs(ctx context.Context, c *provider.Client, hashes []string, 
 	}
 	result := make(map[string][]escrowOutputRef, len(unique))
 	for batch := range slices.Chunk(unique, escrowTxBatch) {
-		var rows []koiosEscrowTx
 		// Both flags are necessary for Koios to include the spent inputs.
 		body := map[string]any{"_tx_hashes": batch, "_inputs": true, "_assets": true}
-		if err := c.Koios(ctx, "tx_info", body, &rows); err != nil {
+		rows, err := marketKoiosList[koiosEscrowTx](ctx, c, "tx_info", body)
+		if err != nil {
 			return nil, err
 		}
 		for _, tx := range rows {
@@ -172,6 +173,7 @@ func readEscrowInputs(ctx context.Context, c *provider.Client, hashes []string, 
 				continue
 			}
 			if _, duplicate := result[hash]; duplicate {
+				observe.Fail(ctx)
 				return nil, errors.New("Koios tx_info: duplicate transaction")
 			}
 			if tx.ValidContract != nil && !*tx.ValidContract {
@@ -180,6 +182,7 @@ func readEscrowInputs(ctx context.Context, c *provider.Client, hashes []string, 
 				continue
 			}
 			if len(tx.Inputs) == 0 {
+				observe.Fail(ctx)
 				return nil, errors.New("Koios tx_info: response has no inputs")
 			}
 			var inputs []escrowOutputRef

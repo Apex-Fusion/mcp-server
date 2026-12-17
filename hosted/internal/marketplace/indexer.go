@@ -15,13 +15,16 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 )
 
 const (
 	defaultIndexerURL  = "https://mp-indexer.vector.apexfusion.org"
 	indexerTimeout     = 10 * time.Second
+	indexerRedirects   = 20
 	indexerMaxBytes    = 32 << 20
 	escrowsMaxBytes    = 8 << 20
 	indexerListingNote = "The builder refuses this. No contract checks the listing when the payment lands. A supplier may not serve the job of an advert that is not listed, and then the funds stay locked until deliver_by."
@@ -165,7 +168,7 @@ func fetchSupplier(ctx context.Context, c *provider.Client, pkh string) (*Suppli
 		return nil, err
 	}
 	var row SupplierRow
-	if err := indexerDecode(data, '{', op, &row); err != nil {
+	if err := indexerDecode(ctx, data, '{', op, &row); err != nil {
 		return nil, err
 	}
 	return &row, nil
@@ -187,7 +190,7 @@ func AssertIndexerLists(ctx context.Context, c *provider.Client, ref, agentID st
 			continue
 		}
 		var row SupplierRow
-		if err := indexerDecode(raw, '{', "list suppliers", &row); err != nil {
+		if err := indexerDecode(ctx, raw, '{', "list suppliers", &row); err != nil {
 			return fmt.Errorf("Could not ask the marketplace indexer whether advert %s is listed: %w", ref, err)
 		}
 		if row.AgentID == "" || row.AgentID != agentID {
@@ -210,17 +213,18 @@ func indexerList[T any](ctx context.Context, c *provider.Client, path, op string
 		return nil, err
 	}
 	var rows []T
-	if err := indexerDecode(data, '[', op, &rows); err != nil {
+	if err := indexerDecode(ctx, data, '[', op, &rows); err != nil {
 		return nil, err
 	}
 	return rows, nil
 }
 
-func indexerDecode(data []byte, first byte, op string, dest any) error {
+func indexerDecode(ctx context.Context, data []byte, first byte, op string, dest any) error {
 	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
 	if len(data) != 0 && data[0] == first && json.Unmarshal(data, dest) == nil {
 		return nil
 	}
+	observe.Fail(ctx)
 	if len(data) != 0 && data[0] != first && json.Valid(data) {
 		shape := "list"
 		if first == '{' {
@@ -231,7 +235,13 @@ func indexerDecode(data []byte, first byte, op string, dest any) error {
 	return fmt.Errorf("%s: response was not valid JSON", op)
 }
 
-func indexerGet(ctx context.Context, c *provider.Client, path, op string, limit int64, allowMissing bool) ([]byte, error) {
+func indexerGet(ctx context.Context, c *provider.Client, path, op string, limit int64, allowMissing bool) (_ []byte, err error) {
+	defer observe.Upstream(ctx, time.Now())
+	defer func() {
+		if err != nil {
+			observe.Fail(ctx)
+		}
+	}()
 	base := os.Getenv("VECTOR_MARKETPLACE_INDEXER_URL")
 	if base == "" {
 		base = defaultIndexerURL
@@ -239,7 +249,7 @@ func indexerGet(ctx context.Context, c *provider.Client, path, op string, limit 
 	ctx, cancel := context.WithTimeout(ctx, indexerTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+path, nil)
-	if err != nil || req.URL.Host == "" {
+	if err != nil || req.URL.Host == "" || req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return nil, fmt.Errorf("%s: invalid indexer endpoint URL", op)
 	}
 	req.Header.Set("Accept", "application/json")
@@ -248,7 +258,11 @@ func indexerGet(ctx context.Context, c *provider.Client, path, op string, limit 
 	if client == nil {
 		client = http.DefaultClient
 	}
-	resp, err := client.Do(req)
+	// The shared provider client does not follow redirects. Only indexer GETs
+	// may follow one, with the same client transport and deadline.
+	indexer := *client
+	indexer.CheckRedirect = checkIndexerRedirect
+	resp, err := indexer.Do(req)
 	if err != nil {
 		if indexerTimedOut(err) {
 			return nil, fmt.Errorf("%s: the indexer did not answer in time", op)
@@ -279,6 +293,32 @@ func indexerGet(ctx context.Context, c *provider.Client, path, op string, limit 
 		return nil, fmt.Errorf("%s: response was not valid JSON", op)
 	}
 	return data, nil
+}
+
+func checkIndexerRedirect(req *http.Request, via []*http.Request) error {
+	origin, next := via[0].URL, req.URL
+	if len(via) > indexerRedirects || req.Method != http.MethodGet || next.User != nil ||
+		origin.Scheme != next.Scheme || indexerPort(origin) != indexerPort(next) {
+		return http.ErrUseLastResponse
+	}
+	a, b := origin.Hostname(), next.Hostname()
+	// Unicode case folding can equate two distinct DNS names. Fold only
+	// ASCII; for an IDN require the same spelling in both URLs.
+	nonASCII := func(r rune) bool { return r > unicode.MaxASCII }
+	if a != b && (strings.ContainsFunc(a, nonASCII) || strings.ContainsFunc(b, nonASCII) || !strings.EqualFold(a, b)) {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
+func indexerPort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 func indexerTimedOut(err error) bool {

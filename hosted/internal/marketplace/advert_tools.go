@@ -8,7 +8,6 @@ import (
 	"math"
 	"math/big"
 	"strconv"
-	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
@@ -75,7 +74,7 @@ func advertHandler[T any](action string, tips []string, build func(context.Conte
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return "", err
 		}
-		text, err := build(ctx, in, time.Now().UnixMilli())
+		text, err := build(ctx, in, 0)
 		if errors.Is(err, errLegacyAdvertClosed) {
 			return "Failed to build advert post: " + legacyAdvertRefusal, nil
 		}

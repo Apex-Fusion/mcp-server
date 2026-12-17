@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/outbound"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 )
@@ -235,11 +237,15 @@ func (s jobService) supplierKey(ctx context.Context, posted escrowOutput, refuse
 		return "", unreadable(why)
 	}
 	if status != http.StatusOK {
+		if status < 400 || status >= 500 {
+			observe.Fail(ctx)
+		}
 		return "", unreadable(fmt.Sprintf("the supplier answered %d", status))
 	}
 	key, _ := supplierObject(supplierText(raw)).text("pub_key_hex")
 	var decoded [ed25519.PublicKeySize]byte
 	if !jobDecodeHex(decoded[:], key) {
+		observe.Fail(ctx)
 		return "", unreadable("its /capability answer has no usable pub_key_hex")
 	}
 	return key, nil
@@ -255,7 +261,7 @@ func (s jobService) verify(ctx context.Context, args jobVerifyArgs) (jobVerified
 		return jobVerified{}, err
 	}
 	var submitted *escrowOutputRef
-	if given := jobTrim(args.SubmittedRef); given != "" {
+	if given := ledger.Trim(args.SubmittedRef); given != "" {
 		at, err := jobRef(given)
 		if err != nil {
 			return jobVerified{}, err
@@ -276,7 +282,7 @@ func (s jobService) verify(ctx context.Context, args jobVerifyArgs) (jobVerified
 		agent := "did:vector:" + posted.datum.fieldHex(escrowAgentID)
 		v.agent = &agent
 	}
-	key := jobTrim(args.SupplierKey)
+	key := ledger.Trim(args.SupplierKey)
 	if key == "" {
 		v.keyFrom = "capability"
 		key, err = s.supplierKey(ctx, posted, refuse)
@@ -287,7 +293,7 @@ func (s jobService) verify(ctx context.Context, args jobVerifyArgs) (jobVerified
 	found, note := s.locateSubmittedReceipt(ctx, posted, submitted)
 	v.submitted = found
 	v.checks, v.verdict = checkJobReceipt(jobReceiptInput{
-		receipt: receipt, result: args.Result, signature: jobTrim(string(args.Signature)), key: key, ref: canonical,
+		receipt: receipt, result: args.Result, signature: ledger.Trim(string(args.Signature)), key: key, ref: canonical,
 		supplier: v.supplier, prompt: posted.datum.fieldHex(escrowPromptHash), agent: v.agent, submitted: found, onChainNote: note,
 	})
 	return v, nil

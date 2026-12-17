@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/outbound"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
@@ -44,19 +45,31 @@ func RegisterJobs(tools map[string]server.Handler, c *provider.Client, d *deploy
 	jobService{c: c, d: d, call: outbound.Do}.register(tools)
 }
 
+func sendFailure(err error) string {
+	return render.Failure("send job", err,
+		"Wait for vector_await_transaction to confirm the post, and pass the escrow_ref the post returned",
+		"buyerAddress must be the wallet that posted and funded the escrow, and payload exactly the one you posted with",
+		jobCheckEscrow("its deliver_by", true))
+}
+
+// SendQueue reserves the full claim interval. Expiry is known not to have
+// started any supplier work, unlike a timeout after a POST.
+func SendQueue(_ json.RawMessage) (time.Duration, func() string) {
+	return jobSendBudget - jobClaimBudget, func() string {
+		return sendFailure(fmt.Errorf("The queue left too little time for the supplier to claim the escrow and answer. Nothing was sent."))
+	}
+}
+
 func (s jobService) register(tools map[string]server.Handler) {
 	tools["vector_marketplace_send_job"] = func(ctx context.Context, raw json.RawMessage) (string, error) {
-		entered := time.Now()
+		entered := observe.Entered(ctx)
 		var args jobSendArgs
 		if err := json.Unmarshal(raw, &args); err != nil {
 			return "", err
 		}
 		v, err := s.send(ctx, args, entered)
 		if err != nil {
-			return render.Failure("send job", err,
-				"Wait for vector_await_transaction to confirm the post, and pass the escrow_ref the post returned",
-				"buyerAddress must be the wallet that posted and funded the escrow, and payload exactly the one you posted with",
-				jobCheckEscrow("its deliver_by", true)), nil
+			return sendFailure(err), nil
 		}
 		return render.WithJSON(fmt.Sprintf("# Job sent\n\n**Job id:** `%s` · **status:** %s\n**Escrow:** `%s` · **capability:** `%s`\n\n", v.JobID, render.Cell(jobUTF8(string(v.Status)), 100), v.EscrowRef, render.Cell(v.Capability, 80))+
 			"The supplier answered with this job id. Poll with vector_marketplace_get_job { escrow_ref, job_id, buyerAddress } every few seconds until it returns a result and a receipt. "+

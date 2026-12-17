@@ -30,7 +30,10 @@ type fixture struct {
 
 func newFixture(t *testing.T, env map[string]string, handlers map[string]Handler) *fixture {
 	t.Helper()
-	h, err := New(func(k string) string { return env[k] }, handlers)
+	h, err := New(func(k string) (string, bool) {
+		v, present := env[k]
+		return v, present
+	}, handlers, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,12 +258,113 @@ func TestConcurrentToolResponseKeepsItsQuotaSnapshot(t *testing.T) {
 		case <-done:
 			t.Fatalf("slow tool did not enter its handler: %s", record.Body.String())
 		}
+		synctest.Wait()
+		if !record.Flushed || strings.Contains(record.Body.String(), "data:") {
+			t.Fatal("slow tool did not flush its quota headers before the result")
+		}
+		wantQuota(t, record, "2", "1", reset, "")
 		fast := f.rpc(sid, "tools/call", `{"name":"vector_get_utxos","arguments":{"address":"fast"}}`, http.StatusOK)
 		wantQuota(t, fast, "2", "0", reset, "")
 		release <- struct{}{}
 		<-done
 		wantText(t, record, "Done.", false)
 		wantQuota(t, record, "2", "1", reset, "")
+		f.send(f.request(http.MethodDelete, "/mcp", sid, ""), http.StatusOK)
+	})
+}
+
+func TestLegacyBatchFlushesQuotaAndRetryBeforeTheFirstEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const params = `{"name":"vector_get_utxos","arguments":{"address":"batch"}}`
+		entered, release := make(chan struct{}), make(chan struct{})
+		defer close(release)
+		f := newFixture(t, map[string]string{"VECTOR_RATE_LIMIT_PER_MINUTE": "1"}, map[string]Handler{
+			"vector_get_utxos": func(context.Context, json.RawMessage) (string, error) {
+				close(entered)
+				<-release
+				return "Done.", nil
+			},
+		})
+		const legacy = "2025-03-26"
+		init := f.rpc("", "initialize", strings.Replace(initParams, "2025-06-18", legacy, 1), http.StatusOK)
+		sid := init.Result().Header.Get(sessionID)
+		initialized := f.request(http.MethodPost, "/mcp", sid, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+		initialized.Header.Set(protoVersion, legacy)
+		f.send(initialized, http.StatusAccepted)
+		duplicate := f.request(http.MethodPost, "/mcp", sid, `[
+			{"jsonrpc":"2.0","id":100,"method":"ping"},
+			{"jsonrpc":"2.0","id":100,"method":"tools/call","params":`+params+`}
+		]`)
+		duplicate.Header.Set(protoVersion, legacy)
+		noQuota(t, f.send(duplicate, http.StatusBadRequest))
+		batch := f.request(http.MethodPost, "/mcp", sid, `[
+			{"jsonrpc":"2.0","id":100,"method":"ping"},
+			{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":123}},
+			{"jsonrpc":"2.0","id":102,"method":"tools/call","params":`+params+`},
+			{"jsonrpc":"2.0","id":103,"method":"tools/call","params":`+params+`}
+		]`)
+		batch.Header.Set(protoVersion, legacy)
+		record := httptest.NewRecorder()
+		done := make(chan struct{})
+		reset := time.Now().Add(time.Minute)
+		go func() {
+			f.h.ServeHTTP(record, batch)
+			close(done)
+		}()
+		synctest.Wait()
+		select {
+		case <-entered:
+		default:
+			t.Fatal("the malformed call consumed the only slot")
+		}
+		if !record.Flushed || record.Code != http.StatusOK {
+			t.Fatal("batch did not flush its headers while the admitted tool was blocked")
+		}
+		wantQuota(t, record, "1", "0", reset, "60")
+		if !strings.Contains(record.Body.String(), `"id":100`) {
+			t.Fatal("the ping reply must stream while the tool is blocked")
+		}
+		release <- struct{}{}
+		<-done
+
+		replies := make(map[int]result)
+		for line := range strings.SplitSeq(record.Body.String(), "\n") {
+			raw, ok := strings.CutPrefix(line, "data: ")
+			if !ok || raw == "" {
+				continue
+			}
+			var reply struct {
+				ID int
+				result
+			}
+			if err := json.Unmarshal([]byte(raw), &reply); err != nil {
+				t.Fatal(err)
+			}
+			if _, duplicate := replies[reply.ID]; duplicate {
+				t.Fatalf("duplicate reply to ID %d: %s", reply.ID, record.Body.String())
+			}
+			replies[reply.ID] = reply.result
+		}
+		ping, found := replies[100]
+		if len(replies) != 4 || !found || len(ping.Error) != 0 || len(replies[101].Error) == 0 {
+			t.Fatalf("missing ping reply or SDK validation error: %s", record.Body.String())
+		}
+		var doneCount, limitedCount int
+		for _, id := range [...]int{102, 103} {
+			reply := replies[id]
+			if len(reply.Error) != 0 || reply.Result.IsError || len(reply.Result.Content) != 1 {
+				t.Fatalf("unexpected tool reply to ID %d: %s", id, record.Body.String())
+			}
+			switch reply.Result.Content[0].Text {
+			case "Done.":
+				doneCount++
+			case "Rate limit exceeded. Retry after 60000ms.":
+				limitedCount++
+			}
+		}
+		if doneCount != 1 || limitedCount != 1 {
+			t.Fatalf("want one admitted tool and one quota refusal: %s", record.Body.String())
+		}
 		f.send(f.request(http.MethodDelete, "/mcp", sid, ""), http.StatusOK)
 	})
 }
@@ -357,6 +461,25 @@ func TestSessionIdentityEvictionAndExpiry(t *testing.T) {
 		}
 		f.rpc(third, "tools/list", "", http.StatusNotFound)
 	})
+}
+
+func TestNumericEnvironmentPresence(t *testing.T) {
+	if _, err := New(func(string) (string, bool) { return "", false }, nil, nil); err != nil {
+		t.Fatalf("unset numeric settings must be accepted: %v", err)
+	}
+	for _, name := range [...]string{
+		"VECTOR_RATE_LIMIT_PER_MINUTE",
+		"VECTOR_MCP_MAX_SESSIONS_PER_IDENTITY",
+		"VECTOR_MCP_SESSION_IDLE_MS",
+		"VECTOR_MCP_SESSION_SWEEP_MS",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := New(func(key string) (string, bool) { return "", key == name }, nil, nil)
+			if err == nil || !strings.HasPrefix(err.Error(), name+" must be an integer") {
+				t.Fatalf("explicit empty value must be rejected: %v", err)
+			}
+		})
+	}
 }
 
 func TestHTTPGates(t *testing.T) {

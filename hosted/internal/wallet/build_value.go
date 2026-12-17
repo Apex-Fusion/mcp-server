@@ -53,18 +53,18 @@ func walletOutputAmount(lovelace float64, entries map[string]string) (uint64, wa
 	if math.IsInf(lovelace, 0) || math.Trunc(lovelace) != lovelace {
 		return 0, nil, fmt.Errorf("The number %s cannot be converted to a BigInt because it is not an integer", walletNumber(lovelace))
 	}
-	var coins uint64
+	if lovelace < 0 || lovelace >= 0x1p64 {
+		return 0, nil, errors.New("Lovelace amount is outside the unsigned 64-bit range")
+	}
+	coins := uint64(lovelace)
 	if text, ok := entries["lovelace"]; ok {
-		var err error
-		coins, err = walletQuantity(text)
+		n, err := walletQuantity(text)
 		if err != nil {
 			return 0, nil, err
 		}
-	} else {
-		if lovelace < 0 || lovelace >= 0x1p64 {
-			return 0, nil, errors.New("Lovelace amount is outside the unsigned 64-bit range")
+		if n != coins {
+			return 0, nil, errors.New("The output lovelace amount conflicts with assets.lovelace")
 		}
-		coins = uint64(lovelace)
 	}
 	var assets walletAssets
 	for unit, text := range entries {
@@ -85,7 +85,7 @@ func walletOutputAmount(lovelace float64, entries map[string]string) (uint64, wa
 // BigInt accepts decimal strings and unsigned 0x, 0o and 0b forms. Read
 // quantities from the string, not through a floating-point number.
 func walletQuantity(text string) (uint64, error) {
-	s := strings.TrimSpace(text)
+	s := ledger.Trim(text)
 	if s == "" {
 		return 0, nil
 	}
@@ -122,18 +122,33 @@ type walletPayment struct {
 	output babbage.BabbageTransactionOutput
 }
 
-func addWalletOutput(tx *ledger.Tx, addr common.Address, coins uint64, assets walletAssets, datum *common.Datum) error {
-	out := babbage.BabbageTransactionOutput{OutputAddress: addr, OutputAmount: mary.MaryTransactionOutputValue{Amount: coins}}
-	if len(assets) > 0 {
-		a := common.NewMultiAsset(assets)
-		out.OutputAmount.Assets = &a
+// The Babbage decoder selects the compact array form with a private flag.
+// Set it once with [enterprise key address, 0], then discard the sample data.
+var compactWalletOutput = func() babbage.BabbageTransactionOutput {
+	wire := [33]byte{0x82, 0x58, 29, common.AddressTypeKeyNone<<4 | common.AddressNetworkMainnet}
+	var out babbage.BabbageTransactionOutput
+	if err := out.UnmarshalCBOR(wire[:]); err != nil {
+		panic(err)
 	}
+	out.SetCborReference(nil)
+	out.OutputAddress = common.Address{}
+	return out
+}()
+
+func addWalletOutput(tx *ledger.Tx, addr common.Address, coins uint64, assets walletAssets, datum *common.Datum) error {
+	out := compactWalletOutput
 	if datum != nil {
 		opt, err := apollo.NewDatumOptionInline(datum)
 		if err != nil {
 			return err
 		}
-		out.DatumOption = opt
+		out = babbage.BabbageTransactionOutput{DatumOption: opt}
+	}
+	out.OutputAddress = addr
+	out.OutputAmount = mary.MaryTransactionOutputValue{Amount: coins}
+	if len(assets) > 0 {
+		a := common.NewMultiAsset(assets)
+		out.OutputAmount.Assets = &a
 	}
 	tx.AddPayment(&walletPayment{output: out})
 	return nil

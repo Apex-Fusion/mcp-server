@@ -22,36 +22,37 @@ type settings struct {
 	sweep  time.Duration
 }
 
-func loadSettings(getenv func(string) string) (settings, error) {
-	tokens, err := parseTokens(getenv("MCP_AUTH_TOKENS"))
+func loadSettings(lookupEnv func(string) (string, bool)) (settings, error) {
+	raw, _ := lookupEnv("MCP_AUTH_TOKENS")
+	tokens, err := parseTokens(raw)
 	if err != nil {
 		return settings{}, err
 	}
 	const maxSafeInteger = 1<<53 - 1
 	const maxDurationMS = math.MaxInt64 / int64(time.Millisecond)
-	rate, err := intEnv(getenv, "VECTOR_RATE_LIMIT_PER_MINUTE", 60, 1, maxSafeInteger)
+	rate, err := intEnv(lookupEnv, "VECTOR_RATE_LIMIT_PER_MINUTE", 60, 1, maxSafeInteger)
 	if err != nil {
 		return settings{}, err
 	}
-	cap, err := intEnv(getenv, "VECTOR_MCP_MAX_SESSIONS_PER_IDENTITY", 32, 1, maxSafeInteger)
+	cap, err := intEnv(lookupEnv, "VECTOR_MCP_MAX_SESSIONS_PER_IDENTITY", 32, 1, maxSafeInteger)
 	if err != nil {
 		return settings{}, err
 	}
-	idle, err := intEnv(getenv, "VECTOR_MCP_SESSION_IDLE_MS", 600_000, 100, maxDurationMS)
+	idle, err := intEnv(lookupEnv, "VECTOR_MCP_SESSION_IDLE_MS", 600_000, 100, maxDurationMS)
 	if err != nil {
 		return settings{}, err
 	}
-	sweep, err := intEnv(getenv, "VECTOR_MCP_SESSION_SWEEP_MS", 60_000, 100, maxDurationMS)
+	sweep, err := intEnv(lookupEnv, "VECTOR_MCP_SESSION_SWEEP_MS", 60_000, 100, maxDurationMS)
 	if err != nil {
 		return settings{}, err
 	}
 	return settings{tokens, int(rate), int(cap), time.Duration(idle) * time.Millisecond, time.Duration(sweep) * time.Millisecond}, nil
 }
 
-func intEnv(getenv func(string) string, name string, fallback, min, max int64) (int64, error) {
-	raw := getenv(name)
-	if raw == "" {
-		return fallback, nil // getenv does not distinguish unset from empty.
+func intEnv(lookupEnv func(string) (string, bool), name string, fallback, min, max int64) (int64, error) {
+	raw, ok := lookupEnv(name)
+	if !ok {
+		return fallback, nil
 	}
 	value := strings.TrimFunc(raw, jsSpace)
 	// Match Number() for decimal, scientific and base-prefixed integers.

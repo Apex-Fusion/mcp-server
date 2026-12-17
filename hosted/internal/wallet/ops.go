@@ -15,16 +15,22 @@ import (
 	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/server"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 )
 
-func RegisterOps(tools map[string]server.Handler, c *provider.Client, _ *deployment.Deployment) {
+func explorerURL() string {
 	explorer := os.Getenv("VECTOR_EXPLORER_URL")
 	if explorer == "" {
 		explorer = "https://vector.testnet.apexscan.org"
 	}
+	return explorer
+}
+
+func RegisterOps(tools map[string]server.Handler, c *provider.Client, _ *deployment.Deployment) {
+	explorer := explorerURL()
 	tools["vector_get_balance"] = boundWalletRead(getWalletBalance(c))
 	tools["vector_get_transaction_history"] = boundWalletRead(getWalletHistory(c, explorer))
 	tools["vector_dry_run"] = boundWalletRead(dryRunWallet(c))
@@ -121,7 +127,7 @@ func getWalletBalance(c *provider.Client) server.Handler {
 		fmt.Fprintf(&text, "Token Holdings (%d):", len(tokens))
 		for _, token := range tokens {
 			policy := token.policy.String()
-			name := strings.ToValidUTF8(token.name, "�")
+			name := displayWalletAsset(token.name)
 			if name == "" {
 				name = policy
 			}
@@ -140,32 +146,40 @@ func dryRunWallet(c *provider.Client) server.Handler {
 			Metadata      string        `json:"metadata"`
 		}
 		if err := json.Unmarshal(raw, &p); err != nil {
+			observe.Refuse(ctx)
 			return "", err
+		}
+		fail := func(reason string) (string, error) {
+			observe.Refuse(ctx)
+			return "Dry run failed: " + reason, nil
 		}
 		builtHere := false
 		if p.CBOR == "" && len(p.Outputs) > 0 {
 			if p.ChangeAddress == "" {
-				return "Dry run failed: changeAddress is required when building from outputs", nil
+				return fail("changeAddress is required when building from outputs")
 			}
 			chain, err := openBuildWallet(ctx, c, p.ChangeAddress)
 			if err != nil {
-				return "Dry run failed: " + err.Error(), nil
+				return fail(err.Error())
 			}
 			built, err := buildMultiOutput(chain, p.Outputs, p.Metadata)
 			if err != nil {
-				return "Dry run failed: " + err.Error(), nil
+				return fail(err.Error())
 			}
 			p.CBOR, builtHere = built.CBOR, true
 		}
 		if p.CBOR == "" {
-			return "Dry run failed: Provide either txCbor or outputs to evaluate", nil
+			return fail("Provide either txCbor or outputs to evaluate")
 		}
 		fee, err := walletTransactionFee(p.CBOR)
 		if err != nil {
-			return "Dry run failed: " + err.Error(), nil
+			return fail(err.Error())
 		}
 
 		memory, cpu, err := evaluateWalletCBOR(ctx, c, p.CBOR)
+		if err != nil {
+			observe.Refuse(ctx)
+		}
 		valid, units, note := "Yes", "", ""
 		switch {
 		case err != nil && builtHere:
@@ -198,6 +212,7 @@ func evaluateWalletCBOR(ctx context.Context, c *provider.Client, tx string) (mem
 		memory, overflowMemory = bits.Add64(memory, row.Budget.Memory, 0)
 		cpu, overflowCPU = bits.Add64(cpu, row.Budget.CPU, 0)
 		if overflowMemory|overflowCPU != 0 {
+			observe.Fail(ctx)
 			return 0, 0, errors.New("Ogmios request failed (evaluateTransaction): invalid validator budget")
 		}
 	}

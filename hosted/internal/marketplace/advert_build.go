@@ -64,15 +64,19 @@ func buildIdentityAdvertPost(ctx context.Context, c *provider.Client, d *deploym
 	if _, err := checkAdvertTerms(&a, false); err != nil {
 		return advertBuild{}, err
 	}
-	from, until, err := ledger.WindowAt(now, int(in.ValidMinutes))
-	if err != nil {
-		return advertBuild{}, err
-	}
 	chain, err := ledger.Open(ctx, c, in.ChangeAddress)
 	if err != nil {
 		return advertBuild{}, err
 	}
 	wallet, err := chain.WalletKey()
+	if err != nil {
+		return advertBuild{}, err
+	}
+	now, err = chain.ReadyTime(now)
+	if err != nil {
+		return advertBuild{}, err
+	}
+	from, until, err := ledger.WindowAt(now, int(in.ValidMinutes))
 	if err != nil {
 		return advertBuild{}, err
 	}
@@ -112,10 +116,6 @@ func buildIdentityAdvertUpdate(ctx context.Context, c *provider.Client, d *deplo
 	if err != nil {
 		return advertBuild{}, err
 	}
-	from, until, err := ledger.WindowAt(now, int(in.ValidMinutes))
-	if err != nil {
-		return advertBuild{}, err
-	}
 	chain, err := ledger.Open(ctx, c, in.ChangeAddress)
 	if err != nil {
 		return advertBuild{}, err
@@ -125,6 +125,14 @@ func buildIdentityAdvertUpdate(ctx context.Context, c *provider.Client, d *deplo
 		return advertBuild{}, err
 	}
 	if err := advertCollateral(chain, false); err != nil {
+		return advertBuild{}, err
+	}
+	now, err = chain.ReadyTime(now)
+	if err != nil {
+		return advertBuild{}, err
+	}
+	from, until, err := ledger.WindowAt(now, int(in.ValidMinutes))
+	if err != nil {
 		return advertBuild{}, err
 	}
 	u, ref, err := liveAdvert(ctx, c, in.Ref)
@@ -222,21 +230,26 @@ func buildAdvertRetirement(ctx context.Context, c *provider.Client, d *deploymen
 	paidTo := in.ChangeAddress
 	if legacy {
 		a, wide, err = legacyAdvertToRetire(ctx, c, u, ref, in.Ref, wallet)
-		if err != nil {
-			return advertBuild{}, err
-		}
-		from, until, err = legacyAdvertWindow(now)
 		role, floor = legacyAdvertSigner, minFee
 	} else {
-		from, until, err = ledger.WindowAt(now, int(in.ValidMinutes))
-		if err == nil {
-			a, wide, err = identityAdvertAt(d, u, ref)
-		}
+		a, wide, err = identityAdvertAt(d, u, ref)
 	}
 	if err != nil {
 		return advertBuild{}, err
 	}
 	if err := advertCollateral(chain, legacy); err != nil {
+		return advertBuild{}, err
+	}
+	now, err = chain.ReadyTime(now)
+	if err != nil {
+		return advertBuild{}, err
+	}
+	if legacy {
+		from, until, err = legacyAdvertWindow(now)
+	} else {
+		from, until, err = ledger.WindowAt(now, int(in.ValidMinutes))
+	}
+	if err != nil {
 		return advertBuild{}, err
 	}
 	amount := u.Output.Amount()
@@ -290,6 +303,10 @@ func buildLegacyAdvertPost(ctx context.Context, c *provider.Client, in advertLeg
 	if err != nil {
 		return advertBuild{}, err
 	}
+	now, err = chain.ReadyTime(now)
+	if err != nil {
+		return advertBuild{}, err
+	}
 	from, until, err := legacyAdvertWindow(now)
 	if err != nil {
 		return advertBuild{}, err
@@ -313,7 +330,7 @@ func buildLegacyAdvertPost(ctx context.Context, c *provider.Client, in advertLeg
 	}
 	var built ledger.Build
 	kept := false
-	if walletInputs := reserveMarketplaceCollateral(chain.Wallet, planned); walletInputs != nil {
+	if walletInputs := chain.ReserveCollateral(uint64(planned) + minFee + minPayment); walletInputs != nil {
 		reserved := *chain
 		reserved.Wallet = walletInputs
 		built, err = finishAdvert(&reserved, a.Supplier, payment, nil, 0, from, until, minFee)

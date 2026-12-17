@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 )
 
 func TestWalletOpsSubmitExactlyOnce(t *testing.T) {
@@ -142,6 +144,20 @@ func TestWalletOpsConfirmationDoesNotReuseStatusAfterRollback(t *testing.T) {
 	}
 }
 
+func TestQueuedConfirmationUsesOriginalDeadline(t *testing.T) {
+	ctx, call := observe.New().BeginAt(t.Context(), "vector_await_transaction", time.Now().Add(-301*time.Second))
+	defer call.Finish(observe.OK)
+	c := opsLoopback(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("poll issued after the deadline")
+		http.Error(w, "unexpected poll", http.StatusServiceUnavailable)
+	})
+	raw := fmt.Sprintf(`{"txHash":%q,"timeoutSeconds":300}`, strings.Repeat("11", 32))
+	result, err := awaitWallet(c, "")(ctx, json.RawMessage(raw))
+	if err != nil || !strings.HasPrefix(result, "# Not Confirmed Yet") {
+		t.Fatalf("unexpected queued wait result: %q, %v", result, err)
+	}
+}
+
 func TestWalletOpsWaitBoundsInFlightBody(t *testing.T) {
 	hash := strings.Repeat("11", 32)
 	done := make(chan struct{})
@@ -152,7 +168,22 @@ func TestWalletOpsWaitBoundsInFlightBody(t *testing.T) {
 		<-r.Context().Done()
 		close(done)
 	})
-	got := callOps(t, c, "await_transaction", fmt.Sprintf(`{"txHash":%q,"timeoutSeconds":1}`, hash))
+	stats := observe.New()
+	ctx, call := stats.Begin(t.Context(), "vector_await_transaction")
+	raw := fmt.Sprintf(`{"txHash":%q,"timeoutSeconds":1}`, hash)
+	got, err := awaitWallet(c, explorerURL())(ctx, json.RawMessage(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call.Finish(observe.OK)
+	var metrics strings.Builder
+	stats.Write(&metrics, 0, 0)
+	if !strings.Contains(metrics.String(), `vector_mcp_calls_total{family="wait",outcome="ok"} 1`) {
+		t.Fatal("normal confirmation expiry counted as an error")
+	}
+	if limit, pending := ConfirmationQueue(json.RawMessage(raw)); limit != time.Second || got != pending() {
+		t.Fatal("queue and in-flight timeouts disagree")
+	}
 	if !strings.HasPrefix(got, "# Not Confirmed Yet\n\nTransaction "+hash+" did not appear on-chain within 1s.") {
 		t.Fatalf("unexpected timeout: %s", got)
 	}

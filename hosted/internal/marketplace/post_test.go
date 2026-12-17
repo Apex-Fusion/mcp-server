@@ -44,7 +44,7 @@ func TestPostEscrowGoldens(t *testing.T) {
 	const spec = "2d0f6da481c49f79b1297fea6958cbeb404e102df8aa30acdf34c1a54129c6ef"
 	wallet := postTestAddress(t, common.AddressTypeKeyNone, 0x11)
 	buyer := wallet.PaymentKeyHash()
-	ref := strings.Repeat("ad", 32) + "#9"
+	ref := "\ufeff" + strings.Repeat("ad", 32) + "#9\u00a0\ufeff"
 	deadline := postTestNow + 61_000
 	for _, tc := range []struct {
 		layout, golden string

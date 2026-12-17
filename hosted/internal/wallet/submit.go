@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/server"
 )
@@ -44,39 +45,53 @@ func walletExplorerTx(explorer, hash string) string {
 	return "[View on Explorer](" + explorer + "/transaction/" + hash + ")"
 }
 
+type confirmation struct {
+	Hash    string  `json:"txHash"`
+	Seconds float64 `json:"timeoutSeconds"`
+}
+
+func (p confirmation) budget() time.Duration { return time.Duration(p.Seconds * float64(time.Second)) }
+
+func (p confirmation) pending(explorer string) string {
+	return fmt.Sprintf("# Not Confirmed Yet\n\nTransaction %s did not appear on-chain within %gs.\n\nThis does not mean it failed - it may still be pending. Check the explorer.\n\n%s", p.Hash, p.Seconds, walletExplorerTx(explorer, p.Hash))
+}
+
+const badConfirmationHash = "Failed to check transaction status: txHash must be 64 hex characters."
+
+// ConfirmationQueue gives a queued call the same deadline and result as an in-flight poll.
+func ConfirmationQueue(raw json.RawMessage) (time.Duration, func() string) {
+	p := confirmation{Seconds: 120}
+	if json.Unmarshal(raw, &p) != nil || !validWalletHash(p.Hash) {
+		return 0, func() string { return badConfirmationHash }
+	}
+	return p.budget(), func() string { return p.pending(explorerURL()) }
+}
+
 func awaitWallet(c *provider.Client, explorer string) server.Handler {
 	return func(ctx context.Context, raw json.RawMessage) (string, error) {
-		var p struct {
-			Hash    string   `json:"txHash"`
-			Timeout *float64 `json:"timeoutSeconds"`
-		}
+		p := confirmation{Seconds: 120}
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return "", err
 		}
 		if !validWalletHash(p.Hash) {
-			return "Failed to check transaction status: txHash must be 64 hex characters.", nil
+			return badConfirmationHash, nil
 		}
-		seconds := 120.0
-		if p.Timeout != nil {
-			seconds = *p.Timeout
-		}
-		confirmed, err := waitWalletTx(ctx, c, p.Hash, time.Duration(seconds*float64(time.Second)), 3*time.Second)
+		confirmed, err := waitWalletTx(ctx, c, p.Hash, p.budget(), 3*time.Second)
 		if err != nil {
 			return "Failed to check transaction status: " + err.Error(), nil
 		}
-		link := walletExplorerTx(explorer, p.Hash)
 		if confirmed {
-			return "# Transaction Confirmed\n\nTransaction Hash: " + p.Hash + "\n\n" + link, nil
+			return "# Transaction Confirmed\n\nTransaction Hash: " + p.Hash + "\n\n" + walletExplorerTx(explorer, p.Hash), nil
 		}
-		return fmt.Sprintf("# Not Confirmed Yet\n\nTransaction %s did not appear on-chain within %gs.\n\nThis does not mean it failed - it may still be pending. Check the explorer.\n\n%s", p.Hash, seconds, link), nil
+		return p.pending(explorer), nil
 	}
 }
 
-// The budget covers requests and sleeps. A transport error before it expires
+// The budget covers queue time, requests and sleeps. A transport error before it expires
 // means the status could not be checked. Expiry of this tool's own budget
 // instead means the wait is over, not that the transaction failed.
 func waitWalletTx(ctx context.Context, c *provider.Client, hash string, budget, interval time.Duration) (bool, error) {
-	watch, cancel := context.WithTimeout(ctx, budget)
+	watch, cancel := context.WithDeadlineCause(ctx, observe.Entered(ctx).Add(budget), observe.WaitElapsed)
 	defer cancel()
 	var pause *time.Timer
 	for watch.Err() == nil {

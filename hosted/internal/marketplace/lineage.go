@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/blinklabs-io/plutigo/data"
@@ -62,7 +65,7 @@ func newEscrowOutputRef(hash string, index uint32) (escrowOutputRef, bool) {
 }
 
 func parseEscrowRef(ref string) (escrowOutputRef, bool) {
-	hash, index, ok := strings.Cut(strings.TrimSpace(ref), "#")
+	hash, index, ok := strings.Cut(ledger.Trim(ref), "#")
 	if !ok {
 		return escrowOutputRef{}, false
 	}
@@ -108,22 +111,16 @@ type escrowLive struct {
 	datum escrowDatum
 }
 
-type escrowKoiosError struct {
-	ref   escrowOutputRef
-	route string
-	cause error
-}
+var safeEscrowNodeFailure = regexp.MustCompile(`^Ogmios request failed \([\w/]+\): (?:network error|invalid response|the node gave no list|-?\d+|error)`)
 
-func (e *escrowKoiosError) Error() string {
-	reason := e.cause.Error()
-	if e.route != "credential_utxos" || !strings.HasSuffix(reason, escrowFloodResidual) {
-		reason = marketKoiosFailure(e.cause, e.route)
+// A node error may include a status description or echo request data.
+func escrowNodeFailure(err error) string {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if reason := safeEscrowNodeFailure.FindString(err.Error()); reason != "" {
+			return reason
+		}
 	}
-	return fmt.Sprintf("Could not read escrow %s: %s", e.ref, reason)
-}
-
-func (e *escrowKoiosError) Unwrap() error {
-	return e.cause
+	return "node request failed (network error or timeout)"
 }
 
 // Resolve follows the spends of ref when it is no longer live. Datum matches
@@ -153,11 +150,6 @@ func readEscrowOutput(ctx context.Context, c *provider.Client, d *deployment.Dep
 	canonical := root.String()
 	row, err := readEscrowKoiosRoot(ctx, c, root)
 	if err != nil {
-		// Only an upstream failure has a cause. Missing and duplicate rows
-		// are refusals of the output lookup itself.
-		if cause := errors.Unwrap(err); cause != nil {
-			return escrowOutput{}, &escrowKoiosError{root, "utxo_info", cause}
-		}
 		return escrowOutput{}, err
 	}
 	credential := escrowAddressCredential(row.Address)
@@ -175,10 +167,12 @@ func readEscrowOutput(ctx context.Context, c *provider.Client, d *deployment.Dep
 		return escrowOutput{}, fmt.Errorf("UTxO %s does not hold an escrow datum.", canonical)
 	}
 	if row.Spent == nil {
+		observe.Fail(ctx)
 		return escrowOutput{}, fmt.Errorf("Koios did not report whether escrow %s is spent; refusing to guess where it is.", canonical)
 	}
 	lovelace, valid := row.lovelace()
 	if !valid {
+		observe.Fail(ctx)
 		return escrowOutput{}, fmt.Errorf("Koios did not report the value of escrow %s; refusing to guess whether it is funded.", canonical)
 	}
 	if remainder := lovelace - posted.price; remainder < posted.buyerBond || remainder-posted.buyerBond < posted.supplierBond {
@@ -197,7 +191,7 @@ func resolveEscrowOutput(ctx context.Context, c *provider.Client, d *deployment.
 	canonical := root.ref.String()
 	live, err := readEscrowNodeRef(ctx, c, root.ref)
 	if err != nil {
-		return nil, fmt.Errorf("Could not read escrow %s from the node: %w", canonical, err)
+		return nil, fmt.Errorf("Could not read escrow %s from the node: %s", canonical, escrowNodeFailure(err))
 	}
 	disagree := func(detail string) error {
 		return fmt.Errorf("Koios and the node disagree about escrow %s: %s; retry in a minute.", canonical, detail)
@@ -217,7 +211,7 @@ func resolveEscrowOutput(ctx context.Context, c *provider.Client, d *deployment.
 		}
 		live, err = readEscrowNodeRef(ctx, c, chosen.ref)
 		if err != nil {
-			return nil, fmt.Errorf("Could not read escrow %s from the node: %w", canonical, err)
+			return nil, fmt.Errorf("Could not read escrow %s from the node: %s", canonical, escrowNodeFailure(err))
 		}
 		if live == nil {
 			return nil, disagree(fmt.Sprintf("Koios lists %s as its live continuation, the node does not list it (one of them is behind)", chosen.ref))
@@ -282,7 +276,7 @@ func followEscrow(ctx context.Context, c *provider.Client, root escrowCandidate,
 	}
 	candidates, err := readEscrowCandidates(ctx, c, root, lovelace, credential, exactAddress, prompt, identity)
 	if err != nil {
-		return escrowCandidate{}, &escrowKoiosError{root.ref, "credential_utxos", err}
+		return escrowCandidate{}, fmt.Errorf("Could not read escrow %s: %w", root.ref, err)
 	}
 	if len(candidates) == 0 {
 		return escrowCandidate{}, nil
@@ -296,7 +290,7 @@ func followEscrow(ctx context.Context, c *provider.Client, root escrowCandidate,
 	}
 	spentBy, err := readEscrowInputs(ctx, c, hashes, credential)
 	if err != nil {
-		return escrowCandidate{}, &escrowKoiosError{root.ref, "tx_info", err}
+		return escrowCandidate{}, fmt.Errorf("Could not read escrow %s: %w", root.ref, err)
 	}
 	var middleHashes []string
 	for _, candidate := range candidates {
@@ -308,7 +302,7 @@ func followEscrow(ctx context.Context, c *provider.Client, root escrowCandidate,
 	}
 	middle, err := readEscrowInputs(ctx, c, middleHashes, credential)
 	if err != nil {
-		return escrowCandidate{}, &escrowKoiosError{root.ref, "tx_info", err}
+		return escrowCandidate{}, fmt.Errorf("Could not read escrow %s: %w", root.ref, err)
 	}
 
 	var chosen escrowCandidate
@@ -402,7 +396,7 @@ func Reference(ctx context.Context, c *provider.Client, d *deployment.Deployment
 	}
 	u, err := readEscrowNodeRef(ctx, c, ref)
 	if err != nil {
-		return common.Utxo{}, fmt.Errorf("Could not read the escrow reference script %s from the node: %w", at, err)
+		return common.Utxo{}, fmt.Errorf("Could not read the escrow reference script %s from the node: %s", at, escrowNodeFailure(err))
 	}
 	var reference common.Script
 	if u != nil {
@@ -439,7 +433,8 @@ func readEscrowNodeRef(ctx context.Context, c *provider.Client, ref escrowOutput
 			continue
 		}
 		if found != nil || u.Output == nil {
-			return nil, fmt.Errorf("node returned an invalid output list")
+			observe.Fail(ctx)
+			return nil, errors.New("Ogmios request failed (queryLedgerState/utxo): invalid response")
 		}
 		found = u
 	}

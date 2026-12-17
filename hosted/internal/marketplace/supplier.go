@@ -3,17 +3,17 @@ package marketplace
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/outbound"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
 	"github.com/blinklabs-io/plutigo/data"
@@ -41,10 +41,8 @@ func jobSpace(r rune) bool {
 	return r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r)
 }
 
-func jobTrim(s string) string { return strings.TrimFunc(s, jobSpace) }
-
 func jobRef(text string) (escrowOutputRef, error) {
-	if ref, err := parseAdvertRef(text); err == nil {
+	if ref, ok := parseEscrowRef(text); ok {
 		return ref, nil
 	}
 	return escrowOutputRef{}, fmt.Errorf("Invalid out ref \"%s\": expected <64-hex txid>#<index>", jobUTF8(text))
@@ -81,44 +79,6 @@ func jobNotPost(d escrowDatum) string {
 	return fmt.Sprintf("it is %s %s output, not the output its Post made: use the escrow ref the Post returned.", article, name)
 }
 
-// Provider errors already omit endpoints and response bodies. Translate its
-// operation/status text to the legacy form and hide transport details.
-func marketKoiosFailure(err error, route string) string {
-	prefix := "Koios " + route
-	message := err.Error()
-	reason, ok := strings.CutPrefix(message, prefix+": ")
-	if !ok {
-		reason, ok = strings.CutPrefix(message, prefix+" answered ")
-	}
-	if !ok {
-		return "Koios request failed (network error or timeout)"
-	}
-	status, _, _ := strings.Cut(strings.TrimPrefix(reason, "HTTP "), " ")
-	if n, err := strconv.Atoi(status); err == nil && n >= 100 && n < 600 {
-		return prefix + " answered " + status
-	}
-	switch reason {
-	case "transaction not found", "transaction failed script validation", "response has no inputs", "duplicate transaction",
-		"Koios returned a non-list response", "response was not valid JSON", "the answer timed out before it was read in full":
-		return prefix + ": " + reason
-	case "null response":
-		return prefix + ": Koios returned a non-list response"
-	case "invalid response":
-		var mismatch *json.UnmarshalTypeError
-		if errors.As(err, &mismatch) && mismatch.Field == "" {
-			return prefix + ": Koios returned a non-list response"
-		}
-		return prefix + ": response was not valid JSON"
-	case "could not read response":
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return prefix + ": the answer timed out before it was read in full"
-		}
-		return prefix + ": response was not valid JSON"
-	default:
-		return "Koios request failed (network error or timeout)"
-	}
-}
-
 // The escrow, not the tool caller, selects the advert. A poll and the key
 // lookup can use a retired or spent advert. Only a send carries a payload.
 func (s jobService) supplierAdvert(ctx context.Context, posted escrowOutput, forSend bool, refuse jobRefusal) (Advert, error) {
@@ -129,7 +89,7 @@ func (s jobService) supplierAdvert(ctx context.Context, posted escrowOutput, for
 		if errors.As(err, &refusal) {
 			return Advert{}, refuse(refusal.Error())
 		}
-		return Advert{}, refuse(fmt.Sprintf("its advert %s could not be read (%s).", ref, marketKoiosFailure(err, "utxo_info")))
+		return Advert{}, refuse(fmt.Sprintf("its advert %s could not be read (%s).", ref, err))
 	}
 	if read.Layout != jobLayout(posted.identity) {
 		advertLayout, escrowLayout := "a legacy", "an identity-marketplace"
@@ -146,13 +106,16 @@ func (s jobService) supplierAdvert(ctx context.Context, posted escrowOutput, for
 		case read.Status != "Active":
 			return Advert{}, refuse(fmt.Sprintf("its advert %s is %s.", ref, read.Status))
 		case read.Spent == nil:
+			observe.Fail(ctx)
 			return Advert{}, refuse(fmt.Sprintf("Koios did not report whether its advert %s is spent.", ref))
 		case *read.Spent:
 			return Advert{}, refuse(fmt.Sprintf("its advert %s has been spent (its supplier retired or replaced it).", ref))
 		}
 	}
-	u, err := url.Parse(jobTrim(read.Endpoint))
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+	// Like Post, check the URL with the web endpoint parser. Leave valid
+	// URLs with credentials or private IPs to the outbound call policy.
+	_, err = outbound.SafeURL(read.Endpoint)
+	if err != nil && !errors.Is(err, outbound.ErrCredentials) && !errors.Is(err, outbound.ErrPrivateAddress) {
 		return Advert{}, refuse(fmt.Sprintf("the endpoint of its advert %s is not an https URL.", ref))
 	}
 	if FleetCapability(read.Capability) {
@@ -162,7 +125,7 @@ func (s jobService) supplierAdvert(ctx context.Context, posted escrowOutput, for
 }
 
 func supplierEndpoint(endpoint, path string) string {
-	return strings.TrimRight(jobTrim(endpoint), "/") + path
+	return strings.TrimRight(ledger.Trim(endpoint), "/") + path
 }
 
 func supplierHeaders(post bool) http.Header {

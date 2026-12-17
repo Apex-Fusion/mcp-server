@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
-	"time"
 
 	"github.com/Salvionied/apollo/v2"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/server"
@@ -27,77 +26,26 @@ const (
 	postEscrowSwitchSlot    = 37_226_741
 	EscrowSwitchName        = "the escrow switch (slot 37226741, 2026-11-03T13:25:41Z)"
 	postLegacyEscrowAddress = "addr1wxqsaczee4upnn50n9dwgw9mkph77yqp0d9p0y5ul9c6jysrv9dl5"
-	postCollateralMin       = 5_000_000
 )
 
 func LegacyEscrowRefusal(ref string) string {
 	return "Advert " + ref + " has the legacy layout (it names no agent DID). From " + EscrowSwitchName + " on, new escrows go to identity-layout adverts only, so no new escrow is built for it. Hire an advert that names an agent (vector_marketplace_list_suppliers shows its DID) with vector_build_marketplace_post_escrow, or ask the supplier to post one with vector_build_marketplace_advert_post. Escrows posted before the switch keep their Accept, Reclaim and Release. The builder refuses this; no contract rule is involved."
 }
 
-var postSafeTipFailure = regexp.MustCompile(`^Ogmios request failed \([\w/]+\): (?:network error|invalid response|the node gave no list|-?\d+|error)`)
-
 // AssertBeforeSwitch fails closed when the node cannot give a usable tip.
 func AssertBeforeSwitch(ctx context.Context, c *provider.Client, refusal string) error {
 	slot, err := c.Tip(ctx)
 	if errors.Is(err, provider.ErrInvalidTip) {
+		observe.Fail(ctx)
 		return fmt.Errorf("The node did not report a usable chain tip, so it is not known whether %s has passed.", EscrowSwitchName)
 	}
 	if err != nil {
-		reason := postSafeTipFailure.FindString(err.Error())
-		if reason == "" {
-			reason = "node request failed (network error or timeout)"
-		}
-		return fmt.Errorf("Could not read the chain tip from the node, so it is not known whether %s has passed: %s", EscrowSwitchName, reason)
+		return fmt.Errorf("Could not read the chain tip from the node, so it is not known whether %s has passed: %s", EscrowSwitchName, escrowNodeFailure(err))
 	}
 	if slot >= postEscrowSwitchSlot {
 		return errors.New(refusal)
 	}
 	return nil
-}
-
-// reserveMarketplaceCollateral excludes the smallest pure output of at
-// least five units, if the rest can cover the lock, minimum fee and change.
-func reserveMarketplaceCollateral(wallet []common.Utxo, lock int64) []common.Utxo {
-	best, smallest := -1, uint64(0)
-	for i, u := range wallet {
-		if u.Output.Assets() != nil {
-			continue
-		}
-		n := u.Output.Amount().Uint64()
-		if n >= postCollateralMin && (best < 0 || n < smallest) {
-			best, smallest = i, n
-		}
-	}
-	if best < 0 {
-		return nil
-	}
-	reserved := wallet[best].Id
-	hash, index := reserved.Id(), reserved.Index()
-	isReserved := func(u common.Utxo) bool {
-		return u.Id.Index() == index && u.Id.Id() == hash
-	}
-	need := uint64(lock) + minFee + minPayment
-	for _, u := range wallet {
-		if isReserved(u) {
-			continue
-		}
-		n := u.Output.Amount().Uint64()
-		if n >= need {
-			need = 0
-			break
-		}
-		need -= n
-	}
-	if need != 0 {
-		return nil
-	}
-	inputs := make([]common.Utxo, 0, len(wallet)-1)
-	for _, u := range wallet {
-		if !isReserved(u) {
-			inputs = append(inputs, u)
-		}
-	}
-	return inputs
 }
 
 // AssertEscrowOutputZero prevents callers from handing off a reference to
@@ -164,7 +112,6 @@ func buildMarketPost(ctx context.Context, c *provider.Client, d *deployment.Depl
 		return "", err
 	}
 	ref := parsed.String()
-	now := time.Now().UnixMilli()
 	address, refund := postLegacyEscrowAddress, ""
 	if advert.AgentID == "" {
 		if err := AssertBeforeSwitch(ctx, c, LegacyEscrowRefusal(ref)); err != nil {
@@ -175,6 +122,10 @@ func buildMarketPost(ctx context.Context, c *provider.Client, d *deployment.Depl
 			return "", errors.New("An identity-marketplace advert needs the identity deployment.")
 		}
 		address, refund = d.EscrowAddress, a.Change
+	}
+	now, err := chain.EscrowTime(0)
+	if err != nil {
+		return "", fmt.Errorf("Could not read the chain clock from the node: %s", escrowNodeFailure(err))
 	}
 	var deadline *int64
 	if a.Deadline != nil {
@@ -219,7 +170,7 @@ func buildMarketPost(ctx context.Context, c *provider.Client, d *deployment.Depl
 
 func finishEscrowPost(chain *ledger.Chain, payment *apollo.Payment, buyer common.Blake2b224, from, until int64) (ledger.Build, bool, error) {
 	wallet := chain.Wallet
-	reserved := reserveMarketplaceCollateral(wallet, payment.Lovelace)
+	reserved := chain.ReserveCollateral(uint64(payment.Lovelace) + minFee + minPayment)
 	if reserved != nil {
 		chain.Wallet = reserved
 		defer func() { chain.Wallet = wallet }()

@@ -283,7 +283,16 @@ func spendContract(ctx context.Context, chain *ledger.Chain, script common.Scrip
 			datums[*h] = true
 		}
 	}
-	return ledger.Finish(tx, 0)
+	b, err := ledger.Finish(tx, 0)
+	if err != nil {
+		return ledger.Build{}, err
+	}
+	for i := range b.Outputs {
+		if b.Outputs[i].OutputAmount.Amount > 0 {
+			return b, nil
+		}
+	}
+	return ledger.Build{}, errors.New("The contract spend has no payout to the wallet.")
 }
 
 func fetchContractDatum(ctx context.Context, c *provider.Client, hash common.DatumHash) (common.Datum, error) {

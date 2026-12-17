@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/outbound"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/plutus"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
@@ -209,10 +210,48 @@ func TestMarketplaceReadsAdvertAvailability(t *testing.T) {
 		t.Fatal(err)
 	}
 	address, indexedRef, indexerStatus = legacyAdvertAddress, ref, 503
+	stats := observe.New()
+	ctx, call := stats.Begin(ctx, "vector_marketplace_get_supplier")
 	text, result = get()
+	call.Finish(observe.OK)
 	if result["indexer_status"] != nil || result["layout"] != "legacy" || result["did"] != nil ||
 		result["advertised_at"] != 1e30 || !strings.Contains(text, "**Advertised at:** 1e+30") || strings.Contains(text, "operator proxy error") {
 		t.Fatalf("indexer outage hid the archived legacy advert: %s", text)
+	}
+	var metrics strings.Builder
+	stats.Write(&metrics, 0, 0)
+	if !strings.Contains(metrics.String(), `vector_mcp_calls_total{family="marketplace",outcome="error"} 1`+"\n") ||
+		!strings.Contains(metrics.String(), `vector_mcp_upstream_seconds_count{family="marketplace"} 2`+"\n") {
+		t.Fatal("indexer outage was not counted as provider work and a failed call")
+	}
+}
+
+func TestMarketplaceIndexerRedirectBounds(t *testing.T) {
+	t.Setenv("VECTOR_MARKETPLACE_INDEXER_URL", "https://indexer.invalid")
+	for _, tc := range []struct {
+		name, location string
+		requests       int
+	}{
+		{"different host", "https://other.invalid/suppliers", 1},
+		{"different port", "https://indexer.invalid:8443/suppliers", 1},
+		{"different scheme", "http://indexer.invalid/suppliers", 1},
+		{"loop", "/suppliers", 21},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			c := &provider.Client{HTTP: &http.Client{Transport: marketplaceReadTransport(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if calls > tc.requests {
+					t.Fatalf("unexpected redirect request %d: %s", calls, req.URL)
+				}
+				return &http.Response{StatusCode: http.StatusFound, Body: http.NoBody,
+					Header: http.Header{"Location": {tc.location}}}, nil
+			})}}
+			_, err := FetchSuppliers(t.Context(), c)
+			if err == nil || err.Error() != "list suppliers: indexer answered 302" || calls != tc.requests {
+				t.Fatalf("redirect requests = %d, error = %v", calls, err)
+			}
+		})
 	}
 }
 

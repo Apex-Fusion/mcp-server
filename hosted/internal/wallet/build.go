@@ -183,7 +183,8 @@ func sendApex(_ context.Context, chain *ledger.Chain, p apexBuildInput) (string,
 	if err != nil {
 		return "", err
 	}
-	head := fmt.Sprintf("# Unsigned Transaction Built\n\n**Amount:** %s AP3X\n**To:** %s\n**Estimated Fee:** %s AP3X\n**Tx Hash:** %s", walletNumber(p.Amount), p.Recipient, render.Units(b.Fee), b.Hash)
+	amount := strings.TrimRight(walletAP3X(strconv.FormatUint(b.Outputs[0].OutputAmount.Amount, 10)), "0")
+	head := fmt.Sprintf("# Unsigned Transaction Built\n\n**Amount:** %s AP3X\n**To:** %s\n**Estimated Fee:** %s AP3X\n**Tx Hash:** %s", strings.TrimSuffix(amount, "."), p.Recipient, render.Units(b.Fee), b.Hash)
 	return walletBuildText(head, b, chain, false,
 		"Non-custodial flow: 1) sign locally with vector_signer_sign { txCbor } - your keys never leave your machine; 2) broadcast with vector_submit_transaction { signedTxCbor }; 3) confirm with vector_await_transaction { txHash }.", walletBuildDetails{})
 }
@@ -227,7 +228,7 @@ func sendTokens(_ context.Context, chain *ledger.Chain, p tokenBuildInput) (stri
 			return "", err
 		}
 	}
-	qty := strings.TrimSpace(p.Amount)
+	qty := ledger.Trim(p.Amount)
 	if qty == "" || strings.HasPrefix(qty, "-") {
 		return "", errors.New("Amount must be a positive number")
 	}
@@ -253,7 +254,11 @@ func sendTokens(_ context.Context, chain *ledger.Chain, p tokenBuildInput) (stri
 	if err != nil {
 		return "", err
 	}
-	head := fmt.Sprintf("# Unsigned Token Transaction Built\n\n**Token:** %s\n**Amount:** %s\n**To:** %s\n**Estimated Fee:** %s AP3X\n**Tx Hash:** %s", display, p.Amount, p.Recipient, render.Units(b.Fee), b.Hash)
+	var lifted string
+	if sent := b.Outputs[0].OutputAmount.Amount; sent > coins {
+		lifted = "\n**AP3X with tokens:** " + walletAP3X(strconv.FormatUint(sent, 10)) + " AP3X"
+	}
+	head := fmt.Sprintf("# Unsigned Token Transaction Built\n\n**Token:** %s\n**Amount:** %s\n**To:** %s%s\n**Estimated Fee:** %s AP3X\n**Tx Hash:** %s", display, p.Amount, p.Recipient, lifted, render.Units(b.Fee), b.Hash)
 	return walletBuildText(head, b, chain, false,
 		"Non-custodial flow: 1) sign locally with vector_signer_sign { txCbor }; 2) broadcast with vector_submit_transaction { signedTxCbor }; 3) confirm with vector_await_transaction { txHash }.", walletBuildDetails{})
 }
@@ -302,11 +307,12 @@ func sendOutputs(_ context.Context, chain *ledger.Chain, p multiBuildInput) (str
 	if err != nil {
 		return "", err
 	}
-	var total float64
-	for _, o := range p.Outputs {
-		total += o.Lovelace
+	// The builder emits payments in request order, then appends change.
+	var total uint64
+	for i := range p.Outputs {
+		total += b.Outputs[i].OutputAmount.Amount
 	}
-	head := fmt.Sprintf("# Unsigned Transaction Built (Not Submitted)\n\n**Tx Hash:** %s\n**Fee:** %s AP3X\n**Outputs:** %d\n**Total AP3X:** %.6f AP3X", b.Hash, render.Units(b.Fee), len(p.Outputs), total/1_000_000)
+	head := fmt.Sprintf("# Unsigned Transaction Built (Not Submitted)\n\n**Tx Hash:** %s\n**Fee:** %s AP3X\n**Outputs:** %d\n**Total AP3X:** %s AP3X", b.Hash, render.Units(b.Fee), len(p.Outputs), walletAP3X(strconv.FormatUint(total, 10)))
 	return walletBuildText(head, b, chain, false,
 		"Use vector_dry_run with this CBOR to simulate it, sign it locally with vector_signer_sign, broadcast with vector_submit_transaction, then confirm with vector_await_transaction { txHash }.", walletBuildDetails{})
 }

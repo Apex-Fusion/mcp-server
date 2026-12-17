@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/outbound"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
@@ -65,6 +66,7 @@ func listCapabilities(ctx context.Context, c *provider.Client) (string, error) {
 			Count json.Number `json:"supplier_count"`
 		}
 		if err := json.Unmarshal(raw, &row); err != nil {
+			observe.Fail(ctx)
 			return fail(errors.New("list capabilities: the indexer returned an invalid capability row"))
 		}
 		if i > 0 {
@@ -217,6 +219,9 @@ func getSupplier(ctx context.Context, c *provider.Client, d *deployment.Deployme
 		header := http.Header{"Accept": {"application/json"}}
 		status, body, err := outbound.Do(ctx, http.MethodGet, read.DetailURI, header, nil, manifestMaxBytes, manifestTimeout)
 		manifest = parseSupplierManifest(status, body, err)
+		if err == nil && manifest.err != "" && (status < 400 || status >= 500) {
+			observe.Fail(ctx)
+		}
 	}
 	return renderSupplier(read, live, manifest)
 }

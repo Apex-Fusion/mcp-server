@@ -176,7 +176,7 @@ func (s jobService) readJobSubmitted(ctx context.Context, post escrowOutput, at 
 		defer cancel()
 		rows, err := readEscrowInputs(ctx, s.c, hashes, post.credential)
 		if err != nil {
-			return nil, fmt.Errorf("Could not read escrow %s: %s", post.ref, marketKoiosFailure(err, "tx_info"))
+			return nil, fmt.Errorf("Could not read escrow %s: %w", post.ref, err)
 		}
 		return rows, nil
 	}

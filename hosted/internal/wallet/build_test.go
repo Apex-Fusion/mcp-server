@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
 
@@ -36,6 +37,7 @@ type walletFixtureOutput struct {
 	index                           uint32
 	coin                            uint64
 	policy, name, quantity          string
+	script                          string
 }
 
 func (u walletFixtureOutput) wire() map[string]any {
@@ -43,10 +45,14 @@ func (u walletFixtureOutput) wire() map[string]any {
 	if u.policy != "" {
 		value[u.policy] = map[string]string{u.name: u.quantity}
 	}
-	return map[string]any{
+	row := map[string]any{
 		"address": u.address, "transaction": map[string]string{"id": u.hash}, "index": u.index,
 		"value": value, "datum": u.datum, "datumHash": u.datumHash,
 	}
+	if u.script != "" {
+		row["script"] = map[string]string{"language": "plutus:v3", "cbor": u.script}
+	}
+	return row
 }
 
 func walletFixtureRows() []walletFixtureOutput {
@@ -135,10 +141,15 @@ func (f walletFixtureTransport) RoundTrip(r *http.Request) (*http.Response, erro
 	return reply(`{"jsonrpc":"2.0","id":null,"result":` + result + `}`)
 }
 
-func callWalletTool(t *testing.T, f walletFixtureTransport, name, arguments string) string {
+func newWalletFixtureClient(t *testing.T, f walletFixtureTransport) *provider.Client {
 	t.Helper()
 	f.t = t
-	c := &provider.Client{OgmiosURL: "https://node.test", KoiosURL: "https://indexer.test", HTTP: &http.Client{Transport: f}}
+	return &provider.Client{OgmiosURL: "https://node.test", KoiosURL: "https://indexer.test", HTTP: &http.Client{Transport: f}}
+}
+
+func callWalletTool(t *testing.T, f walletFixtureTransport, name, arguments string) string {
+	t.Helper()
+	c := newWalletFixtureClient(t, f)
 	tools := make(map[string]server.Handler)
 	RegisterBuilds(tools, c, nil)
 	text, err := tools["vector_build_"+name](t.Context(), json.RawMessage(arguments))
@@ -232,10 +243,14 @@ func TestWalletTransfers(t *testing.T) {
 	}{
 		{"send_apex", fmt.Sprintf(`{"changeAddress":%q,"recipientAddress":%q,"amount":1.005,"metadata":"{\"msg\":\"hi\"}"}`, fixtureWallet, fixtureRecipient),
 			"# Unsigned Transaction Built\n\n**Amount:** 1.005 AP3X", []uint64{1_005_000}},
+		{"send_apex", fmt.Sprintf(`{"changeAddress":%q,"recipientAddress":%q,"amount":0.85,"metadata":"{\"msg\":\"hi\"}"}`, fixtureWallet, fixtureRecipient),
+			"# Unsigned Transaction Built\n\n**Amount:** 0.85 AP3X", []uint64{850_000}},
+		{"send_apex", fmt.Sprintf(`{"changeAddress":%q,"recipientAddress":%q,"amount":0.001,"metadata":"{\"msg\":\"hi\"}"}`, fixtureWallet, fixtureRecipient),
+			"# Unsigned Transaction Built\n\n**Amount:** 0.84907 AP3X", []uint64{849_070}},
 		{"send_tokens", fmt.Sprintf(`{"changeAddress":%q,"recipientAddress":%q,"policyId":%q,"assetName":"TestToken","amount":"9223372036854775809","adaAmount":8.03}`, fixtureWallet, fixtureRecipient, fixturePolicy),
 			"# Unsigned Token Transaction Built\n\n**Token:** TestToken\n**Amount:** 9223372036854775809", []uint64{8_030_000}},
-		{"transaction", fmt.Sprintf(`{"changeAddress":%q,"outputs":[{"address":%q,"lovelace":2000000},{"address":%q,"lovelace":3000000}],"metadata":"{\"msg\":\"hi\"}"}`, fixtureWallet, fixtureRecipient, fixtureRecipient),
-			"# Unsigned Transaction Built (Not Submitted)", []uint64{2_000_000, 3_000_000}},
+		{"transaction", fmt.Sprintf(`{"changeAddress":%q,"outputs":[{"address":%q,"lovelace":2000000},{"address":%q,"lovelace":1000}],"metadata":"{\"msg\":\"hi\"}"}`, fixtureWallet, fixtureRecipient, fixtureRecipient),
+			"# Unsigned Transaction Built (Not Submitted)", []uint64{2_000_000, 849_070}},
 	} {
 		t.Run(p.tool, func(t *testing.T) {
 			rows := walletFixtureRows()
@@ -249,10 +264,16 @@ func TestWalletTransfers(t *testing.T) {
 			found := txOutputsAt(tx, fixtureRecipient)
 			var amounts []uint64
 			for _, out := range found {
+				if raw := out.Cbor(); len(raw) == 0 || raw[0] != 0x82 {
+					t.Fatalf("plain payment must use a two-element CBOR array: %x", raw)
+				}
 				amounts = append(amounts, out.Amount().Uint64())
 			}
 			if !slices.Equal(amounts, p.amounts) {
 				t.Fatalf("recipient amounts: got %v, want %v", amounts, p.amounts)
+			}
+			if p.tool == "transaction" && !strings.Contains(text, "**Total AP3X:** 2.849070 AP3X") {
+				t.Fatalf("batch total must include the lifted payment but not change: %s", text)
 			}
 			if p.tool == "send_tokens" {
 				var policy common.Blake2b224
@@ -283,6 +304,99 @@ func TestWalletTransfers(t *testing.T) {
 				t.Fatalf("lovelace not conserved: %d -> %d", in, left)
 			}
 		})
+	}
+}
+
+func TestWalletBatchRejectsConflictingLovelace(t *testing.T) {
+	args := fmt.Sprintf(`{"changeAddress":%q,"outputs":[{"address":%q,"lovelace":2000000,"assets":{"lovelace":"3000000"}}]}`, fixtureWallet, fixtureRecipient)
+	text := callWalletTool(t, walletFixtureTransport{outputs: walletFixtureRows()}, "transaction", args)
+	if !strings.Contains(text, "conflicts with assets.lovelace") || strings.Contains(text, "**Unsigned TX CBOR:**") {
+		t.Fatalf("conflicting lovelace amounts did not prevent the build: %s", text)
+	}
+}
+
+func TestWalletTokenTransferFundsChange(t *testing.T) {
+	rows := []walletFixtureOutput{
+		{address: fixtureWallet, hash: fixtureWalletTx, index: 0, coin: 2_500_000, policy: fixturePolicy, name: fixtureAsset, quantity: "500"},
+		{address: fixtureWallet, hash: fixtureWalletTx, index: 1, coin: 10_000_000},
+	}
+	var policy common.Blake2b224
+	if err := policy.UnmarshalText([]byte(fixturePolicy)); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []struct {
+		name              string
+		sent, tokenChange uint64
+		coins             uint64
+	}{
+		{"partial balance", 200, 300, 2_000_000},
+		{"entire balance", 500, 0, 2_000_000},
+		{"fee for change crosses the minimum", 500, 0, 1_353_000},
+	} {
+		t.Run(p.name, func(t *testing.T) {
+			args := fmt.Sprintf(`{"changeAddress":%q,"recipientAddress":%q,"policyId":%q,"assetName":%q,"amount":"%d","adaAmount":%.6f}`, fixtureWallet, fixtureRecipient, fixturePolicy, fixtureAsset, p.sent, float64(p.coins)/1e6)
+			text := callWalletTool(t, walletFixtureTransport{outputs: rows}, "send_tokens", args)
+			tx, _ := walletTransactionOf(t, text)
+			recipient := txOutputsAt(tx, fixtureRecipient)
+			change := txOutputsAt(tx, fixtureWallet)
+			if len(tx.Inputs()) != 2 || len(recipient) != 1 || len(change) != 1 {
+				t.Fatalf("the payment and its change need both wallet inputs: %s", text)
+			}
+			name := []byte("TestToken")
+			if recipient[0].Amount().Uint64() != p.coins || recipient[0].Assets() == nil || recipient[0].Assets().Asset(policy, name).Uint64() != p.sent {
+				t.Fatalf("the recipient did not get the requested amounts: %s", text)
+			}
+			assets := change[0].Assets()
+			if p.tokenChange == 0 && assets != nil || p.tokenChange > 0 && (assets == nil || assets.Asset(policy, name).Uint64() != p.tokenChange) {
+				t.Fatalf("incorrect token change: %s", text)
+			}
+			if tx.Fee().Uint64()+change[0].Amount().Uint64()+p.coins != 12_500_000 {
+				t.Fatalf("incorrect AP3X change: %s", text)
+			}
+			if err := conway.UtxoValidateOutputTooSmallUtxo(tx, 0, nil, &conway.ConwayProtocolParameters{AdaPerUtxoByte: 4310}); err != nil {
+				t.Fatalf("the ledger rejected a payment or change output: %v", err)
+			}
+		})
+	}
+}
+
+func TestWalletBatchLeavesRoomForWitness(t *testing.T) {
+	const maxSize = 16_384
+	f := walletFixtureTransport{outputs: []walletFixtureOutput{{address: opsAddress, hash: fixtureWalletTx, coin: 1_000_000_000}}}
+	payment := fmt.Sprintf(`{"address":%q,"lovelace":2000000}`, fixtureRecipient)
+	args := func(n int) string {
+		return fmt.Sprintf(`{"changeAddress":%q,"outputs":[%s%s]}`, opsAddress, strings.Repeat(payment+",", n-1), payment)
+	}
+	sizes := func(t *testing.T, tx *conway.ConwayTransaction) (unsigned, signed int) {
+		t.Helper()
+		witness := conway.ConwayTransactionWitnessSet{
+			VkeyWitnesses: cbor.NewSetType([]common.VkeyWitness{{Vkey: make([]byte, 32), Signature: make([]byte, 64)}}, true),
+		}
+		withKey, err := cbor.Encode(&witness)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unsigned = len(tx.Cbor())
+		return unsigned, unsigned - len(tx.WitnessSet.Cbor()) + len(withKey)
+	}
+
+	text := callWalletTool(t, f, "transaction", args(416))
+	tx, _ := walletTransactionOf(t, text)
+	if _, signed := sizes(t, tx); len(tx.Body.TxOutputs) != 417 || signed > maxSize {
+		t.Fatalf("416 payments and change must fit with a witness, got %d bytes", signed)
+	}
+
+	// Use a slightly higher limit to distinguish an oversized signed body
+	// from a draft that exceeds the limit before the wallet adds its witness.
+	loose := f
+	loose.params = strings.Replace(fixtureParams, `"maxTransactionSize":16384`, `"maxTransactionSize":16512`, 1)
+	boundary := args(438)
+	tx, _ = walletTransactionOf(t, callWalletTool(t, loose, "transaction", boundary))
+	if unsigned, signed := sizes(t, tx); unsigned > maxSize || signed <= maxSize {
+		t.Fatalf("expected a signed-only size violation: unsigned=%d signed=%d", unsigned, signed)
+	}
+	if text := callWalletTool(t, f, "transaction", boundary); strings.Contains(text, "**Unsigned TX CBOR:**") || !strings.HasPrefix(text, "Failed to build transaction:") {
+		t.Fatalf("the tool returned an unsignable draft: %s", text)
 	}
 }
 

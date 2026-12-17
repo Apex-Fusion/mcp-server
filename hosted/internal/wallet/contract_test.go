@@ -147,6 +147,56 @@ func TestWalletContractSpend(t *testing.T) {
 	})
 }
 
+type walletContractLedger struct {
+	common.LedgerState
+	utxos []common.Utxo
+}
+
+func (l walletContractLedger) UtxoById(id common.TransactionInput) (common.Utxo, error) {
+	for _, u := range l.utxos {
+		if u.Id.Id() == id.Id() && u.Id.Index() == id.Index() {
+			return u, nil
+		}
+	}
+	return common.Utxo{}, fmt.Errorf("no fixture input %s#%d", id.Id(), id.Index())
+}
+
+func TestWalletContractSmallSpendPaysWallet(t *testing.T) {
+	addr := fixtureScriptAddress(t)
+	f := walletFixtureTransport{outputs: []walletFixtureOutput{
+		{address: fixtureWallet, hash: fixtureWalletTx, coin: 5_000_000},
+		{address: addr, hash: fixtureWalletTx, index: 7, coin: 1_000_000, datum: "d87980", script: "450101002499"},
+	}}
+	args := fmt.Sprintf(`{"changeAddress":%q,"scriptCbor":%q,"scriptType":"PlutusV2","action":"spend"}`, fixtureWallet, fixtureScriptCBOR)
+	text := callWalletTool(t, f, "interact_contract", args)
+	tx, _ := walletTransactionOf(t, text)
+	outs, collateral := txOutputsAt(tx, fixtureWallet), tx.Collateral()
+	if len(tx.Inputs()) != 2 || len(collateral) != 1 || collateral[0].Index() != 0 || tx.WitnessSet.WsRedeemers.Len() != 1 ||
+		len(outs) != 1 || outs[0].Amount().Uint64() <= 5_000_000 || outs[0].Amount().Uint64()+tx.Fee().Uint64() != 6_000_000 {
+		t.Fatalf("a 1 AP3X collection must pay the wallet, not become a fee: %s", text)
+	}
+
+	c := newWalletFixtureClient(t, f)
+	inputs, err := c.ByRef(t.Context(), []string{fixtureWalletTx + "#0", fixtureWalletTx + "#7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 2 || inputs[1].Id.Index() != 7 {
+		t.Fatal("the ledger view did not resolve both transaction inputs")
+	}
+	if _, ok := inputs[1].Output.ScriptRef().(common.PlutusV3Script); !ok {
+		t.Fatal("the resolved V2 input must carry the unrelated V3 reference script")
+	}
+	params, err := c.Parameters(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pp := &conway.ConwayProtocolParameters{CostModels: map[uint][]int64{1: params.CostModels["PlutusV2"], 2: params.CostModels["PlutusV3"]}}
+	if err := conway.UtxoValidateScriptDataHash(tx, 0, walletContractLedger{utxos: inputs}, pp); err != nil {
+		t.Fatalf("the ledger rejected the V2 spend's integrity hash: %v", err)
+	}
+}
+
 func TestWalletContractRefusals(t *testing.T) {
 	addr := fixtureScriptAddress(t)
 	rows := append(walletFixtureRows(), walletFixtureOutput{address: addr, hash: fixtureWalletTx, index: 7, coin: 2_000_000, datum: "d87980"})

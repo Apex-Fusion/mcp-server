@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	p "github.com/Apex-Fusion/mcp-server/hosted/internal/plutus"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/server"
@@ -47,7 +48,7 @@ func TestHostedJobFlow(t *testing.T) {
 	signature := hex.EncodeToString(ed25519.Sign(key, []byte(canonical)))
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(`{"receipt":`+canonical+`,"signature":"`+signature+`"}`)))
 	const capability = "identity.history.report.v1"
-	const endpoint = "https://supplier.invalid/prefix"
+	const endpoint = "https://supplier%2Dapi.invalid/prefix"
 	const postedAt, deliverBy = 1_700_000_000_000, 1_700_000_500_000
 	advert := Advert{Supplier: supplier, Capability: capability, Model: "café", Endpoint: endpoint + "///", DetailHash: strings.Repeat("33", 32), AgentID: agent, Status: "Active", Price: 200_000, SupplierBond: 1_000_000, BuyerBond: 1_000_000, MaxOutputTokens: 100, MaxProcessingMS: 30_000}
 	advertDatum, err := EncodeAdvert(advert)
@@ -69,7 +70,10 @@ func TestHostedJobFlow(t *testing.T) {
 	submittedDatum := escrow(escrowSubmitted, p.Option(p.Int(postedAt+1000)), p.Option(p.Bytes(hash)))
 	settled, funded, mismatch := false, false, false
 	var providerPaths, supplierPaths []string
-	c := &provider.Client{KoiosURL: "https://koios.invalid", OgmiosURL: "https://node.invalid/node", HTTP: &http.Client{Transport: escrowFixtureRoundTrip(func(req *http.Request) (*http.Response, error) {
+	c := &provider.Client{KoiosURL: "https://koios.invalid", OgmiosURL: "https://node.invalid/node", HTTP: &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+	c.HTTP.Transport = escrowFixtureRoundTrip(func(req *http.Request) (*http.Response, error) {
 		providerPaths = append(providerPaths, req.URL.Path)
 		var response any
 		switch req.URL.Path {
@@ -113,7 +117,10 @@ func TestHostedJobFlow(t *testing.T) {
 				return nil, fmt.Errorf("unexpected Koios request: %+v", body)
 			}
 		case "/escrows":
-			if req.URL.Query().Get("buyer") != buyerKey {
+			return &http.Response{StatusCode: http.StatusTemporaryRedirect, Body: http.NoBody,
+				Header: http.Header{"Location": {"https://INDEXER.invalid:443/history?" + req.URL.RawQuery}}}, nil
+		case "/history":
+			if req.Method != http.MethodGet || req.URL.Query().Get("buyer") != buyerKey {
 				t.Errorf("escrow history query = %s", req.URL.RawQuery)
 			}
 			row := map[string]any{"utxo_ref": submitRef, "state": "Submitted", "layout": "identity", "agent_id": agent, "advert_ref": advertTx + "#0", "buyer_pkh": buyerKey, "supplier_pkh": supplier, "capability_id": capability, "request_spec_hash": spec, "prompt_hash": prompt, "payment_lovelace": "200000", "supplier_bond_lovelace": "1000000", "buyer_bond_lovelace": "1000000", "posted_at": postedAt, "deliver_by": deliverBy}
@@ -131,7 +138,7 @@ func TestHostedJobFlow(t *testing.T) {
 			return nil, err
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(raw))}, nil
-	})}}
+	})
 	handlers := make(map[string]server.Handler)
 	jobs := jobService{c: c, d: d, call: func(_ context.Context, method, target string, headers http.Header, body []byte, limit int64, timeout time.Duration) (int, []byte, error) {
 		supplierPaths = append(supplierPaths, target)
@@ -165,13 +172,13 @@ func TestHostedJobFlow(t *testing.T) {
 		}
 	}}
 	jobs.register(handlers)
-	call := func(name string, args map[string]any) (string, map[string]json.RawMessage) {
+	invoke := func(ctx context.Context, name string, args map[string]any) (string, map[string]json.RawMessage) {
 		t.Helper()
 		raw, err := json.Marshal(args)
 		if err != nil {
 			t.Fatal(err)
 		}
-		text, err := handlers["vector_marketplace_"+name](t.Context(), raw)
+		text, err := handlers["vector_marketplace_"+name](ctx, raw)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,6 +190,10 @@ func TestHostedJobFlow(t *testing.T) {
 		}
 		return text, details
 	}
+	call := func(name string, args map[string]any) (string, map[string]json.RawMessage) {
+		t.Helper()
+		return invoke(t.Context(), name, args)
+	}
 	args := map[string]any{"escrow_ref": " " + strings.ToUpper(postTx) + "#00 ", "buyerAddress": buyer, "payload": payload}
 	if failed, _ := call("send_job", args); !strings.Contains(failed, "has no input from") || len(supplierPaths) != 0 {
 		t.Fatalf("send without buyer funding: %s", failed)
@@ -193,6 +204,11 @@ func TestHostedJobFlow(t *testing.T) {
 		t.Fatalf("send with wrong payload: %s", failed)
 	}
 	args["payload"] = payload
+	queued, _ := observe.New().BeginAt(t.Context(), "vector_marketplace_send_job", time.Now().Add(-31*time.Second))
+	if text, _ := invoke(queued, "send_job", args); !strings.Contains(text, "leaves less than the 60 s") ||
+		!strings.Contains(text, "Nothing was sent.") || len(supplierPaths) != 0 {
+		t.Fatalf("a job with less than 60 s left was not refused before the POST: %s", text)
+	}
 	if text, got := call("send_job", args); string(got["job_id"]) != `"job_1"` || len(supplierPaths) != 1 {
 		t.Fatalf("job was not sent once: %s", text)
 	}

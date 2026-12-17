@@ -80,7 +80,7 @@ func TestResolveLegacyEscrowChain(t *testing.T) {
 			if tc.rootValue != "" {
 				w.root["value"] = tc.rootValue
 			}
-			e, err := Resolve(t.Context(), w.client(), nil, "  "+strings.ToUpper(fixturePostTx)+"#00 ")
+			e, err := Resolve(t.Context(), w.client(), nil, "\ufeff "+strings.ToUpper(fixturePostTx)+"#00 \ufeff")
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("Resolve error = %v; want %q", err, tc.wantError)
@@ -98,6 +98,25 @@ func TestResolveLegacyEscrowChain(t *testing.T) {
 				t.Fatalf("Incorrect escrow terms: %+v", e)
 			}
 		})
+	}
+}
+
+func TestResolveEscrowNodeFailure(t *testing.T) {
+	open := escrowPublicHex(t, "marketplace.fixture.ts", "ESCROW_OPEN_DATUM_HEX")
+	world := escrowFixtureWorld{root: escrowFixtureRow(fixturePostTx, fixtureLegacyAddress, open, false)}
+	c := world.client()
+	c.HTTP.Transport = escrowFixtureRoundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/node" {
+			body := `{"error":{"code":-32603,"message":"internal error: request data echoed here"}}`
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
+		return world.reply(req)
+	})
+	const ref = fixturePostTx + "#0"
+	_, err := Resolve(t.Context(), c, nil, ref)
+	const want = "Could not read escrow " + ref + " from the node: Ogmios request failed (queryLedgerState/utxo): -32603"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Resolve error = %v; want %q", err, want)
 	}
 }
 

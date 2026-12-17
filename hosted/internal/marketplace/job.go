@@ -12,6 +12,7 @@ import (
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
 )
@@ -61,8 +62,6 @@ type jobView struct {
 }
 
 func (s jobService) readEscrow(ctx context.Context, ref escrowOutputRef) (escrowOutput, error) {
-	ctx, cancel := context.WithTimeout(ctx, jobKoiosBudget)
-	defer cancel()
 	return readEscrowOutput(ctx, s.c, s.d, ref)
 }
 
@@ -85,7 +84,7 @@ func (s jobService) checkBuyer(ctx context.Context, posted escrowOutput, buyer, 
 	}
 	funders, err := TxInputCreds(ctx, s.c, posted.ref.hash)
 	if err != nil {
-		return refuse(fmt.Sprintf("could not check who funded it (%s).", marketKoiosFailure(err, "tx_info")))
+		return refuse(fmt.Sprintf("could not check who funded it (%s).", err))
 	}
 	if !slices.Contains(funders, buyer) {
 		return refuse(fmt.Sprintf("the transaction that posted it has no input from %s, so that wallet did not fund it.", render.Cell(address, 120)))
@@ -168,6 +167,9 @@ func (s jobService) send(ctx context.Context, args jobSendArgs, entered time.Tim
 	}
 	answer := supplierObject(supplierText(raw))
 	if status != http.StatusAccepted {
+		if status < 400 || status >= 500 {
+			observe.Fail(ctx)
+		}
 		reason, message := supplierSaid(status, answer)
 		detail := strings.TrimRightFunc(render.Cell(jobUTF8(message), 200), func(r rune) bool { return r == '.' || jobSpace(r) })
 		why := fmt.Sprintf("the supplier answered %d (%s)", status, render.Cell(jobUTF8(reason), 64))
@@ -178,6 +180,7 @@ func (s jobService) send(ctx context.Context, args jobSendArgs, entered time.Tim
 	}
 	id, _ := answer.text("job_id")
 	if !jobID.MatchString(id) {
+		observe.Fail(ctx)
 		return jobSent{}, failed("the supplier answered 202 but returned no usable job id", true)
 	}
 	return jobSent{JobID: id, Status: Payload(supplierStatus(answer)), EscrowRef: canonical, Capability: advert.Capability}, nil
@@ -217,7 +220,15 @@ func (s jobService) poll(ctx context.Context, args jobPollArgs) (jobPolled, erro
 		why, _ := supplierFailure(err, jobResponseLimit, jobPollBudget)
 		return jobPolled{}, fmt.Errorf("Could not poll job %s of escrow %s: %s.", args.JobID, canonical, why)
 	}
-	return jobPolled{escrowRef: canonical, supplier: advert.Supplier, deliverBy: jobDatumInt(posted.datum, escrowDeliverBy), jobView: parseJobResponse(status, supplierText(raw), ref)}, nil
+	view := parseJobResponse(status, supplierText(raw), ref)
+	if view.state == "failed" {
+		if status < 400 || status >= 500 {
+			observe.Fail(ctx)
+		} else {
+			observe.Refuse(ctx)
+		}
+	}
+	return jobPolled{escrowRef: canonical, supplier: advert.Supplier, deliverBy: jobDatumInt(posted.datum, escrowDeliverBy), jobView: view}, nil
 }
 
 func parseJobResponse(status int, text string, ref escrowOutputRef) jobView {

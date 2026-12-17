@@ -25,13 +25,17 @@ func Identity(ctx context.Context) string {
 // graceful ServerSession.Close waits on in-flight tools before closing them.
 type sessionTransport struct {
 	mcp.StreamableServerTransport
-	conn mcp.Connection
+	conn     *quotaConn
+	requests *sync.Map
 }
 
 func (t *sessionTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 	conn, err := t.StreamableServerTransport.Connect(ctx)
-	t.conn = conn
-	return conn, err
+	if err != nil {
+		return nil, err
+	}
+	t.conn = &quotaConn{Connection: conn, requests: t.requests}
+	return t.conn, nil
 }
 
 type session struct {
@@ -93,8 +97,8 @@ func (ss *sessions) evictAtCap(identity string) {
 	}
 }
 
-func (ss *sessions) open(server *mcp.Server, identity string) (*session, error) {
-	s := &session{identity: identity}
+func (ss *sessions) open(server *mcp.Server, identity string, requests *sync.Map) (*session, error) {
+	s := &session{identity: identity, transport: sessionTransport{requests: requests}}
 	s.transport.SessionID = rand.Text()
 	var err error
 	s.sdk, err = server.Connect(context.WithValue(context.Background(), sessionKey{}, s), &s.transport, nil)
