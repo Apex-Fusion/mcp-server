@@ -20,6 +20,7 @@ type Tx struct {
 	spends      []spend
 	mints       []mint
 	withdrawals []withdrawal
+	err         error
 }
 type action struct {
 	redeemer common.Datum
@@ -31,7 +32,7 @@ type spend struct {
 }
 type mint struct {
 	action
-	unit apollo.Unit
+	units []apollo.Unit
 }
 type withdrawal struct {
 	action
@@ -39,12 +40,42 @@ type withdrawal struct {
 	amount  uint64
 }
 
+// AddSeed forces the identifier's seed (or a required fee input) to be spent.
+// Apollo excludes preselected inputs from automatic collateral selection.
+// The ledger permits overlap when this is the only eligible pure output:
+// spending succeeds or collateral is taken, never both.
+func (p *Tx) AddSeed(seed common.Utxo) {
+	p.AddInput(seed)
+	if seed.Output.Assets() != nil || seed.Output.Amount().Uint64() < 5_000_000 {
+		return
+	}
+	for _, u := range p.chain.Wallet {
+		if evaluationKey(u.Id) != evaluationKey(seed.Id) && u.Output.Assets() == nil && u.Output.Amount().Uint64() >= 5_000_000 {
+			return
+		}
+	}
+	p.AddCollateral(seed)
+}
+
 func (p *Tx) Spend(u common.Utxo, r common.Datum) {
 	p.spends = append(p.spends, spend{action: action{redeemer: r}, input: u})
 }
 func (p *Tx) Issue(u apollo.Unit, r common.Datum) {
 	u.PolicyId = strings.ToLower(u.PolicyId)
-	p.mints = append(p.mints, mint{action: action{redeemer: r}, unit: u})
+	// A minting policy runs once, even if it creates several token names.
+	for i := range p.mints {
+		m := &p.mints[i]
+		if m.units[0].PolicyId != u.PolicyId {
+			continue
+		}
+		if !m.redeemer.Data.Equal(r.Data) {
+			p.err = errors.New("conflicting redeemers for one minting policy")
+			return
+		}
+		m.units = append(m.units, u)
+		return
+	}
+	p.mints = append(p.mints, mint{action: action{redeemer: r}, units: []apollo.Unit{u}})
 }
 func (p *Tx) Withdraw(addr common.Address, n uint64, r common.Datum) {
 	p.withdrawals = append(p.withdrawals, withdrawal{action: action{redeemer: r}, address: addr, amount: n})
@@ -56,7 +87,10 @@ func (p *Tx) build() *apollo.Apollo {
 		a.CollectFrom(s.input, s.redeemer, s.budget)
 	}
 	for _, m := range p.mints {
-		a.Mint(m.unit, &m.redeemer, &m.budget)
+		a.Mint(m.units[0], &m.redeemer, &m.budget)
+		for _, u := range m.units[1:] {
+			a.Mint(u, nil, nil)
+		}
 	}
 	for _, w := range p.withdrawals {
 		a.AddWithdrawal(w.address, w.amount, &w.redeemer, &w.budget)
@@ -64,6 +98,9 @@ func (p *Tx) build() *apollo.Apollo {
 	return a
 }
 func (p *Tx) complete(floor int64) (*apollo.Apollo, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
 	if len(p.spends)+len(p.mints)+len(p.withdrawals) == 0 && floor == 0 {
 		return p.Complete()
 	}
@@ -95,7 +132,7 @@ func (p *Tx) measure(built *apollo.Apollo, wire []byte) (bool, error) {
 			resolved = append(resolved, p.chain.Wallet[j])
 		}
 	}
-	slices.SortFunc(p.mints, func(a, b mint) int { return strings.Compare(a.unit.PolicyId, b.unit.PolicyId) })
+	slices.SortFunc(p.mints, func(a, b mint) int { return strings.Compare(a.units[0].PolicyId, b.units[0].PolicyId) })
 	for i := range p.mints {
 		bindings[common.RedeemerKey{Tag: common.RedeemerTagMint, Index: uint32(i)}] = &p.mints[i].action
 	}

@@ -19,14 +19,15 @@ import (
 // evaluations must see the same wallet, reference inputs and parameters.
 // Apollo's submission and signing paths are deliberately unavailable here.
 type Chain struct {
-	ctx               context.Context
-	Node              *provider.Client
-	Params            backend.ProtocolParameters
-	StartMS           int64
-	Address           common.Address
-	Wallet            []common.Utxo
-	Refs              []common.Utxo
-	UseNodeEvaluation bool
+	ctx                      context.Context
+	Node                     *provider.Client
+	Params                   backend.ProtocolParameters
+	StartMS                  int64
+	Address                  common.Address
+	Wallet                   []common.Utxo
+	Refs                     []common.Utxo
+	UseNodeEvaluation        bool
+	FallbackToNodeEvaluation bool
 }
 
 func Open(ctx context.Context, node *provider.Client, changeAddress string) (*Chain, error) {
@@ -34,7 +35,7 @@ func Open(ctx context.Context, node *provider.Client, changeAddress string) (*Ch
 		return nil, fmt.Errorf("Invalid change address: The text has %d characters, and an address has at most 1024. It starts with: %.40s", len(changeAddress), changeAddress)
 	}
 	addr, err := common.NewAddress(changeAddress)
-	if err != nil {
+	if err != nil || common.CheckAddressFullyConsumed(addr) != nil {
 		return nil, fmt.Errorf("Invalid change address: No address type matched for: %s", changeAddress)
 	}
 	params, err := node.Parameters(ctx)
@@ -71,7 +72,7 @@ func (c *Chain) CheckCollateral() error {
 			return nil
 		}
 	}
-	return errors.New("Collateral required: the wallet must hold one pure output of at least 5 units. The builder refuses to build without it: the ledger needs collateral for a transaction that runs a script.")
+	return errors.New("Collateral required: the wallet must hold one pure AP3X output of at least 5 AP3X. The builder refuses to build without it: the ledger needs collateral for a transaction that runs a script.")
 }
 
 func (c *Chain) ProtocolParams() (backend.ProtocolParameters, error) { return c.Params, nil }
@@ -107,11 +108,30 @@ func (c *Chain) ScriptCbor(hash common.Blake2b224) ([]byte, error) {
 	}
 	return nil, fmt.Errorf("missing reference script %s", hash)
 }
+
+// EvaluationError retains the exact body that failed so a validator index
+// can be matched to its input. It is never written to the service log.
+type EvaluationError struct {
+	Draft []byte
+	cause error
+}
+
+func (e *EvaluationError) Error() string { return e.cause.Error() }
+func (e *EvaluationError) Unwrap() error { return e.cause }
+
 func (c *Chain) EvaluateTx(tx []byte, inputs []common.Utxo) (map[common.RedeemerKey]common.ExUnits, error) {
-	if c.UseNodeEvaluation {
-		return c.Node.Evaluate(c.ctx, tx)
+	if !c.UseNodeEvaluation {
+		result, err := Evaluate(c.ctx, tx, slices.Concat(inputs, c.Refs), c.Params, c.StartMS)
+		if err == nil || !c.FallbackToNodeEvaluation || c.ctx.Err() != nil {
+			return result, err
+		}
+		c.UseNodeEvaluation = true
 	}
-	return Evaluate(c.ctx, tx, slices.Concat(inputs, c.Refs), c.Params, c.StartMS)
+	result, err := c.Node.Evaluate(c.ctx, tx)
+	if err != nil {
+		return nil, &EvaluationError{Draft: tx, cause: err}
+	}
+	return result, nil
 }
 
 func (c *Chain) NewTx() (*Tx, error) {
@@ -128,11 +148,29 @@ func (c *Chain) NewTx() (*Tx, error) {
 // Window converts the millisecond bounds to Vector's one-second slots, not
 // Cardano mainnet's epoch schedule.
 func (c *Chain) Window(tx *Tx, from, until int64) error {
-	start, err := c.Node.SystemStart(c.ctx)
+	return c.setWindow(tx, from, until, false)
+}
+
+func (c *Chain) EscrowWindow(tx *Tx, from, until int64) error {
+	return c.setWindow(tx, from, until, true)
+}
+
+func (c *Chain) setWindow(tx *Tx, from, until int64, escrow bool) error {
+	start := c.StartMS
+	var err error
+	if start == 0 {
+		start, err = c.Node.SystemStart(c.ctx)
+	}
 	if err != nil {
+		if !escrow {
+			return fmt.Errorf("Could not read the chain clock from the node: %w", err)
+		}
 		return err
 	}
 	if start%1000 != 0 {
+		if !escrow {
+			return fmt.Errorf("The chain's slot zero time (%d ms) is not a whole number of seconds, so the validity window cannot be placed on slot boundaries; nothing was built.", start)
+		}
 		return fmt.Errorf("The chain's slot zero time (%d ms) is not a whole number of seconds, so the validity range cannot be placed on slot boundaries the way Accept and Reclaim need; nothing was built.", start)
 	}
 	if from < start || until <= from {

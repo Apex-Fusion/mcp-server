@@ -8,20 +8,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/contract"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
-	version      = "3.0.0"
+	Version      = "3.0.0"
 	sessionID    = "Mcp-Session-Id"
 	protoVersion = "Mcp-Protocol-Version"
 	maxBodyBytes = 131_072
@@ -36,17 +39,22 @@ var versions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 // Handler returns one MCP text block. An error marks that block as a tool error.
 type Handler func(context.Context, json.RawMessage) (string, error)
 
-type service struct {
-	config   settings
-	sdk      *mcp.Server
-	sessions sessions
-	limiter  limiter
-	serial   atomic.Uint64
-	requests sync.Map // request key -> *quotaWriter, only while that HTTP request is open
+// Service owns the runtime state of one hosted process.
+type Service struct {
+	config                 settings
+	sdk                    *mcp.Server
+	sessions               sessions
+	limiter                limiter
+	serial                 atomic.Uint64
+	requests               sync.Map // request key -> *quotaWriter, only while that HTTP request is open
+	stats                  *observe.Stats
+	active, pending, posts chan struct{}
+	streams                context.Context
+	stopStreams            context.CancelFunc
 }
 
 // New constructs a stateful Streamable HTTP handler. It does not listen on a port.
-func New(getenv func(string) string, handlers map[string]Handler) (http.Handler, error) {
+func New(getenv func(string) string, handlers map[string]Handler) (*Service, error) {
 	config, err := loadSettings(getenv)
 	if err != nil {
 		return nil, err
@@ -59,9 +67,11 @@ func New(getenv func(string) string, handlers map[string]Handler) (http.Handler,
 		return nil, fmt.Errorf("read tool schemas: %w", err)
 	}
 
-	s := &service{
+	s := &Service{
+		stats: observe.New(), active: make(chan struct{}, 32), pending: make(chan struct{}, 128), posts: make(chan struct{}, 256),
 		config: config,
-		sdk: mcp.NewServer(&mcp.Implementation{Name: "vector-mcp-server", Version: version}, &mcp.ServerOptions{
+		sdk: mcp.NewServer(&mcp.Implementation{Name: "vector-mcp-server", Version: Version}, &mcp.ServerOptions{
+			Logger:                    slog.New(slog.DiscardHandler),
 			Capabilities:              &mcp.ServerCapabilities{},
 			SupportedProtocolVersions: versions,
 		}),
@@ -71,6 +81,14 @@ func New(getenv func(string) string, handlers map[string]Handler) (http.Handler,
 		},
 		limiter: limiter{limit: config.rate, byOwner: make(map[string]*list.Element)},
 	}
+	s.sdk.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil && handlers[call.Params.Name] == nil {
+				return textResult("MCP error -32602: Tool "+call.Params.Name+" not found", true), nil
+			}
+			return next(ctx, method, req)
+		}
+	})
 	for name, handler := range handlers {
 		entry, ok := schema[name]
 		if !ok || len(entry.InputSchema) == 0 {
@@ -79,27 +97,95 @@ func New(getenv func(string) string, handlers map[string]Handler) (http.Handler,
 		if handler == nil {
 			return nil, fmt.Errorf("no handler for tool %q", name)
 		}
-		// Use RawMessage for the advertised schema and the handler arguments.
-		// The SDK validates before the tool's quota check, as the TS SDK does.
-		mcp.AddTool(s.sdk, &mcp.Tool{Name: name, Description: entry.Description, InputSchema: entry.InputSchema},
-			func(ctx context.Context, req *mcp.CallToolRequest, _ json.RawMessage) (*mcp.CallToolResult, any, error) {
-				return s.callTool(ctx, req, handler), nil, nil
+		args, err := contract.Compile(entry.InputSchema)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		s.sdk.AddTool(&mcp.Tool{Name: name, Description: entry.Description, InputSchema: entry.InputSchema},
+			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return s.callTool(ctx, req, args, handler), nil
 			})
 	}
+	s.streams, s.stopStreams = context.WithCancel(context.Background())
 	return s, nil
 }
 
-func (s *service) callTool(ctx context.Context, req *mcp.CallToolRequest, handler Handler) *mcp.CallToolResult {
-	session := ctx.Value(sessionKey{}).(*session)
-	var w *quotaWriter
-	if v, ok := s.requests.Load(req.Extra.Header.Get(requestKey)); ok {
-		w = v.(*quotaWriter)
+func (s *Service) callTool(ctx context.Context, req *mcp.CallToolRequest, rules *contract.Arguments, handler Handler) (result *mcp.CallToolResult) {
+	ctx, call := s.stats.Begin(ctx, req.Params.Name)
+	outcome := observe.Failure
+	defer func() {
+		if recover() != nil {
+			// A decoder failure must not copy a request or stack into the log.
+			slog.Error("tool aborted", "tool", req.Params.Name)
+			result = textResult("Tool execution failed.", true)
+			outcome = observe.Failure
+		}
+		call.Finish(outcome)
+	}()
+	args, err := rules.Parse(req.Params.Name, req.Params.Arguments)
+	if err != nil {
+		outcome = observe.Invalid
+		return textResult(err.Error(), true)
 	}
+	session := ctx.Value(sessionKey{}).(*session)
+	v, ok := s.requests.Load(req.Extra.Header.Get(requestKey))
+	if !ok {
+		outcome = observe.Canceled
+		return textResult("Request canceled.", true)
+	}
+	w := v.(*quotaWriter)
 	a := s.limiter.check(session.identity, w)
 	if a.waitMS > 0 {
+		outcome = observe.Limited
 		return textResult(fmt.Sprintf("Rate limit exceeded. Retry after %dms.", a.waitMS), false)
 	}
-	text, err := handler(ctx, req.Params.Arguments)
+	// The SDK runs requests on the session context. Also honor the lifetime
+	// of this HTTP response: a disconnected client cannot use the result.
+	ctx, cancel := context.WithTimeout(ctx, 330*time.Second)
+	defer cancel()
+	unlink := context.AfterFunc(w.ctx, cancel)
+	defer unlink()
+	session.busy.Add(1)
+	defer session.busy.Add(-1)
+	select {
+	case s.active <- struct{}{}:
+	default:
+		select {
+		case s.pending <- struct{}{}:
+		default:
+			outcome = observe.Busy
+			s.stats.Overload.Add(1)
+			return textResult("Server busy. No tool started.", true)
+		}
+		s.stats.Queued.Add(1)
+		select {
+		case s.active <- struct{}{}:
+		case <-ctx.Done():
+			s.stats.Queued.Add(-1)
+			<-s.pending
+			outcome = observe.Canceled
+			return textResult("Request canceled.", true)
+		}
+		s.stats.Queued.Add(-1)
+		<-s.pending
+	}
+	s.stats.Active.Add(1)
+	defer func() { s.stats.Active.Add(-1); <-s.active }()
+	if ctx.Err() != nil || w.ctx.Err() != nil {
+		outcome = observe.Canceled
+		return textResult("Request canceled.", true)
+	}
+	text, err := handler(ctx, args)
+	switch {
+	case ctx.Err() != nil:
+		outcome = observe.Canceled
+	case err != nil:
+		outcome = observe.Failure
+	case strings.HasPrefix(text, "Failed to ") || strings.HasPrefix(text, "Error:"):
+		outcome = observe.Refusal
+	default:
+		outcome = observe.OK
+	}
 	if text == "" && err != nil {
 		text = err.Error()
 	}
@@ -110,12 +196,34 @@ func textResult(text string, failed bool) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: failed}
 }
 
-func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// Drain ends only standalone GET streams. HTTP shutdown waits for active
+// POST responses and never replays their tools.
+func (s *Service) Drain() { s.stopStreams() }
+
+// Metrics is served on a separate, private listener.
+func (s *Service) Metrics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet || r.URL.Path != "/metrics" {
+		http.NotFound(w, r)
+		return
+	}
+	s.sessions.mu.Lock()
+	count, busy := len(s.sessions.byID), 0
+	for _, sess := range s.sessions.byID {
+		if sess.busy.Load() > 0 {
+			busy++
+		}
+	}
+	s.sessions.mu.Unlock()
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	s.stats.Write(w, busy, count-busy)
+}
+
+func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Access-Control-Allow-Origin", "*")
 	h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, mcp-session-id, mcp-protocol-version, last-event-id")
-	h.Set("Access-Control-Expose-Headers", "mcp-session-id, "+headerLimit+", "+headerRemain+", "+headerReset+", "+headerRetry)
+	h.Set("Access-Control-Expose-Headers", "mcp-session-id")
 
 	path := r.URL.EscapedPath()
 	switch {
@@ -123,7 +231,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case path == "/health" && r.Method == http.MethodGet:
 		h.Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"status":"ok","version":"`+version+`"}`)
+		_, _ = io.WriteString(w, `{"status":"ok","version":"`+Version+`"}`)
 	case path == "/mcp":
 		s.serveMCP(w, r)
 	default:
@@ -132,9 +240,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *service) serveMCP(w http.ResponseWriter, r *http.Request) {
+func (s *Service) serveMCP(w http.ResponseWriter, r *http.Request) {
 	identity, refusal := s.config.identity(r)
 	if refusal != "" {
+		s.stats.AuthErrors.Add(1)
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		plain(w, http.StatusUnauthorized, refusal)
 		return
@@ -165,7 +274,11 @@ func (s *service) serveMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if checkVersion(w, r) {
-			session.transport.ServeHTTP(w, r)
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			stop := context.AfterFunc(s.streams, cancel)
+			defer stop()
+			session.transport.ServeHTTP(w, r.WithContext(ctx))
 		}
 	case http.MethodDelete:
 		if checkVersion(w, r) {
@@ -178,7 +291,15 @@ func (s *service) serveMCP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *service) servePost(w http.ResponseWriter, r *http.Request, identity string, session *session) {
+func (s *Service) servePost(w http.ResponseWriter, r *http.Request, identity string, session *session) {
+	select {
+	case s.posts <- struct{}{}:
+		defer func() { <-s.posts }()
+	default:
+		s.stats.Overload.Add(1)
+		plain(w, http.StatusServiceUnavailable, "Server busy. No tool started.")
+		return
+	}
 	body, ok := readPOST(w, r)
 	if !ok {
 		return
@@ -240,7 +361,7 @@ func (s *service) servePost(w http.ResponseWriter, r *http.Request, identity str
 		key := strconv.FormatUint(s.serial.Add(1), 10)
 		r.Header = r.Header.Clone()
 		r.Header.Set(requestKey, key)
-		qw := &quotaWriter{ResponseWriter: w}
+		qw := &quotaWriter{ResponseWriter: w, ctx: r.Context()}
 		s.requests.Store(key, qw)
 		defer s.requests.Delete(key)
 		w = qw

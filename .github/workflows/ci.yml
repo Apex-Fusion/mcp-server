@@ -67,3 +67,48 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+  hosted-go:
+    runs-on: self-hosted
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hosted/go.mod
+          cache-dependency-path: hosted/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Test Go and build the hosted binary
+        run: |
+          go -C hosted test -mod=readonly ./...
+          mkdir -p build
+          go -C hosted build -mod=readonly -trimpath -o ../build/vector-go ./cmd/vector-mcp
+
+      - name: Test release scripts offline
+        run: |
+          bash -n hosted/deploy/ssh-release.sh
+          python3 -B -m unittest discover -s hosted/deploy -p 'test_*.py'
+
+      - name: Build the TypeScript reference
+        run: |
+          npm ci
+          npm run build
+
+      - name: Compare hosted builders and check the shared contract
+        run: |
+          node --import tsx hosted/test/compare.mts build/vector-go
+          node --import tsx hosted/test/parity.mts build/vector-go
+
+      - name: Check the Go HTTP contract
+        run: |
+          VECTOR_TEST_BUILDER_BINARY="$PWD/build/vector-go" node --import tsx --test \
+            packages/builder/test/integration/{http-surface,rate-limit-gating,streamable-http-gating}.test.ts

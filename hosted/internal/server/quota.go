@@ -2,6 +2,7 @@ package server
 
 import (
 	"container/list"
+	"context"
 	"net/http"
 	"strconv"
 	"sync"
@@ -81,6 +82,7 @@ func (l *limiter) check(identity string, w *quotaWriter) allowance {
 // goroutine never touches the HTTP header map, even if the client disconnects.
 type quotaWriter struct {
 	http.ResponseWriter
+	ctx       context.Context
 	mu        sync.Mutex
 	quota     allowance
 	committed bool
@@ -104,6 +106,7 @@ func (w *quotaWriter) commit() {
 		return
 	}
 	h := w.Header()
+	h.Set("Access-Control-Expose-Headers", "mcp-session-id, "+headerLimit+", "+headerRemain+", "+headerReset+", "+headerRetry)
 	h.Set(headerLimit, strconv.Itoa(a.limit))
 	h.Set(headerRemain, strconv.Itoa(a.remaining))
 	h.Set(headerReset, strconv.FormatInt((a.expires+999)/1000, 10))

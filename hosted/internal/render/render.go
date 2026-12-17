@@ -11,6 +11,9 @@ import (
 )
 
 func Units(lovelace int64) string {
+	if lovelace < 0 {
+		return fmt.Sprintf("-%d.%06d", -(lovelace / 1_000_000), -(lovelace % 1_000_000))
+	}
 	return fmt.Sprintf("%d.%06d", lovelace/1_000_000, lovelace%1_000_000)
 }
 

@@ -12,10 +12,20 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/agents"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/attestation"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/cosign"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/delegation"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/governance"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/history"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/identitybuild"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/jury"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/marketplace"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/reputation"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/server"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/vault"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/wallet"
 )
 
@@ -40,13 +50,37 @@ func serve() error {
 		return err
 	}
 	client := &provider.Client{
-		HTTP:      &http.Client{Timeout: 30 * time.Second},
+		HTTP:      &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		OgmiosURL: env("VECTOR_OGMIOS_URL", "https://ogmios.vector.testnet.apexfusion.org"),
 		KoiosURL:  env("VECTOR_KOIOS_URL", "https://v2.koios.vector.testnet.apexfusion.org/"),
 	}
 	tools := map[string]server.Handler{
-		"vector_get_utxos":                wallet.ListUTxOs(client),
-		"vector_build_marketplace_accept": marketplace.Accept(client, d),
+		"vector_get_utxos": wallet.ListUTxOs(client),
+	}
+	wallet.RegisterBuilds(tools, client, d)
+	wallet.RegisterOps(tools, client, d)
+	agents.Register(tools, client, d)
+	history.Register(tools, client, d)
+	identitybuild.Register(tools, client, d)
+	attestation.Register(tools, client, d)
+	delegation.Register(tools, client, d)
+	cosign.Register(tools, client, d)
+	vault.Register(tools, client, d)
+	marketplace.RegisterReads(tools, client, d)
+	marketplace.RegisterAdverts(tools, client, d)
+	marketplace.RegisterPost(tools, client, d)
+	marketplace.RegisterSpends(tools, client, d)
+	marketplace.RegisterJobs(tools, client, d)
+	reputation.Register(tools, client, d)
+	if err := governance.Register(tools, client, d); err != nil {
+		return err
+	}
+	if err := jury.Register(tools, client, d); err != nil {
+		return err
+	}
+	jury.RegisterModule(tools, client, d)
+	if len(tools) != 87 {
+		return fmt.Errorf("incomplete tool set: registered %d of 87", len(tools))
 	}
 	h, err := server.New(os.Getenv, tools)
 	if err != nil {
@@ -56,10 +90,19 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	srv := http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+	defer listener.Close()
+	private, err := net.Listen("tcp", env("VECTOR_METRICS_ADDR", "127.0.0.1:9090"))
+	if err != nil {
+		return fmt.Errorf("cannot bind metrics listener: %w", err)
+	}
+	defer private.Close()
+	metrics := http.Server{Handler: http.HandlerFunc(h.Metrics), ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
+	defer metrics.Close()
+	srv := http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	done := make(chan error, 1)
+	done := make(chan error, 2)
+	go func() { done <- metrics.Serve(private) }()
 	go func() { done <- srv.Serve(listener) }()
 	slog.Info(fmt.Sprintf("Vector MCP Server listening on port %d", listener.Addr().(*net.TCPAddr).Port), "tools", len(tools))
 	select {
@@ -69,6 +112,7 @@ func serve() error {
 		}
 		return nil
 	case <-ctx.Done():
+		h.Drain()
 		drain, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 		defer cancel()
 		return srv.Shutdown(drain)

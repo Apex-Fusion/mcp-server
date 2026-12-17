@@ -140,6 +140,10 @@ func TestResolveIdentityRefund(t *testing.T) {
 				txs:        map[string]any{claim: escrowFixtureTx(claim, post, 0, identityAddr, identityHash)},
 			}
 			e, err := Resolve(t.Context(), w.client(), d, post+"#0")
+			if err == nil {
+				// Only actions that actually pay the refund need its address.
+				_, err = escrowBuyerPayout(&e, common.Address{}, e.BuyerBond, minPayment)
+			}
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("Resolve error = %v; want %q", err, tc.wantError)

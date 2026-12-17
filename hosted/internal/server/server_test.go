@@ -197,11 +197,12 @@ func TestToolSchemaAndRollingQuota(t *testing.T) {
 
 		time.Sleep(250 * time.Millisecond)
 		first := time.Now()
-		// A field unused by the schema still travels as raw JSON, without a
-		// float64 round trip that would round the integer.
-		args := `{"txHash":"read","timeoutSeconds":1.5,"extra":9007199254740993}`
+		// Like the TypeScript input schema, strip undeclared fields before
+		// decoding into a handler's case-insensitive Go struct.
+		args := `{"txHash":"read","timeoutSeconds":1.5,"TXHASH":"ignored"}`
 		admitted := call(sid, args)
-		wantText(t, admitted, args, false)
+		const parsed = `{"timeoutSeconds":1.5,"txHash":"read"}`
+		wantText(t, admitted, parsed, false)
 		wantQuota(t, admitted, "2", "1", first.Add(time.Minute), "")
 
 		time.Sleep(1501 * time.Millisecond)
@@ -220,7 +221,7 @@ func TestToolSchemaAndRollingQuota(t *testing.T) {
 		}
 		time.Sleep(58499 * time.Millisecond)
 		recovered := call(reconnected, args)
-		wantText(t, recovered, args, false)
+		wantText(t, recovered, parsed, false)
 		wantQuota(t, recovered, "2", "0", second.Add(time.Minute), "")
 		f.send(f.request(http.MethodDelete, "/mcp", sid, ""), http.StatusOK)
 		f.send(f.request(http.MethodDelete, "/mcp", reconnected, ""), http.StatusOK)
@@ -371,7 +372,7 @@ func TestHTTPGates(t *testing.T) {
 	}
 	for _, w := range []*httptest.ResponseRecorder{preflight, health, missing} {
 		h := w.Result().Header
-		if h.Get("Access-Control-Allow-Origin") != "*" || h.Get("Access-Control-Expose-Headers") != "mcp-session-id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After" {
+		if h.Get("Access-Control-Allow-Origin") != "*" || h.Get("Access-Control-Expose-Headers") != "mcp-session-id" {
 			t.Fatalf("browser cannot read the response contract: %v", h)
 		}
 		noQuota(t, w)

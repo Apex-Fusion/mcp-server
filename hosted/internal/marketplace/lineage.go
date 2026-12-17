@@ -3,6 +3,7 @@ package marketplace
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
+	"github.com/blinklabs-io/plutigo/data"
 )
 
 // Vector mainnet's original marketplace deployment remains usable for spends.
@@ -30,11 +32,13 @@ type Escrow struct {
 	Identity                       bool
 	Buyer, Supplier, AgentID       string
 	State                          string
+	DeliverBy                      int64
 	SubmittedAt                    int64
 	HasSubmittedAt                 bool
 	Price, BuyerBond, SupplierBond int64
 	RefundAddress                  string
 	RefundDatum                    []byte
+	refundPointer                  bool
 }
 
 type escrowOutputRef struct {
@@ -91,90 +95,149 @@ type escrowCandidate struct {
 	datum escrowDatum
 }
 
+type escrowOutput struct {
+	ref                 escrowOutputRef
+	datum               escrowDatum
+	address, credential string
+	identity, spent     bool
+	lovelace            int64
+}
+
+type escrowLive struct {
+	utxo  common.Utxo
+	datum escrowDatum
+}
+
+type escrowKoiosError struct {
+	ref   escrowOutputRef
+	route string
+	cause error
+}
+
+func (e *escrowKoiosError) Error() string {
+	reason := e.cause.Error()
+	if e.route != "credential_utxos" || !strings.HasSuffix(reason, escrowFloodResidual) {
+		reason = marketKoiosFailure(e.cause, e.route)
+	}
+	return fmt.Sprintf("Could not read escrow %s: %s", e.ref, reason)
+}
+
+func (e *escrowKoiosError) Unwrap() error {
+	return e.cause
+}
+
 // Resolve follows the spends of ref when it is no longer live. Datum matches
 // only select candidates. Each candidate must be linked by spends before a
 // node output can be used to build a transaction.
 func Resolve(ctx context.Context, c *provider.Client, d *deployment.Deployment, ref string) (Escrow, error) {
-	root, ok := parseEscrowRef(ref)
+	at, ok := parseEscrowRef(ref)
 	if !ok {
 		return Escrow{}, fmt.Errorf("Invalid out ref %q: expected <64-hex txid>#<index>", ref)
 	}
+	root, err := readEscrowOutput(ctx, c, d, at)
+	if err != nil {
+		return Escrow{}, err
+	}
+	live, err := resolveEscrowOutput(ctx, c, d, root)
+	if err != nil {
+		return Escrow{}, err
+	}
+	if live == nil {
+		return Escrow{}, fmt.Errorf("No live continuation of escrow %s found (spent, or not yet indexed); retry or check the explorer.", at)
+	}
+	return resolvedEscrow(at.String(), live.utxo, live.datum, root.identity)
+}
+
+// readEscrowOutput checks the terms of a Koios output, even if it is spent.
+func readEscrowOutput(ctx context.Context, c *provider.Client, d *deployment.Deployment, root escrowOutputRef) (escrowOutput, error) {
 	canonical := root.String()
 	row, err := readEscrowKoiosRoot(ctx, c, root)
 	if err != nil {
-		return Escrow{}, err
+		// Only an upstream failure has a cause. Missing and duplicate rows
+		// are refusals of the output lookup itself.
+		if cause := errors.Unwrap(err); cause != nil {
+			return escrowOutput{}, &escrowKoiosError{root, "utxo_info", cause}
+		}
+		return escrowOutput{}, err
 	}
 	credential := escrowAddressCredential(row.Address)
 	identity := credential != "" && credential != legacyEscrowHash && d != nil && credential == d.EscrowHash
 	if credential != legacyEscrowHash && !identity {
 		if d == nil {
 			if _, err := row.escrowDatum(true); err == nil {
-				return Escrow{}, fmt.Errorf("Escrow %s is an identity-marketplace escrow. %s", canonical, escrowNotConfigured)
+				return escrowOutput{}, fmt.Errorf("Escrow %s is an identity-marketplace escrow. %s", canonical, escrowNotConfigured)
 			}
 		}
-		return Escrow{}, fmt.Errorf("UTxO %s is not an escrow output: its payment credential is not the escrow script's.", canonical)
+		return escrowOutput{}, fmt.Errorf("UTxO %s is not an escrow output: its payment credential is not the escrow script's.", canonical)
 	}
 	posted, err := row.escrowDatum(identity)
 	if err != nil {
-		return Escrow{}, fmt.Errorf("UTxO %s does not hold an escrow datum.", canonical)
+		return escrowOutput{}, fmt.Errorf("UTxO %s does not hold an escrow datum.", canonical)
 	}
 	if row.Spent == nil {
-		return Escrow{}, fmt.Errorf("Koios did not report whether escrow %s is spent; refusing to guess where it is.", canonical)
+		return escrowOutput{}, fmt.Errorf("Koios did not report whether escrow %s is spent; refusing to guess where it is.", canonical)
 	}
 	lovelace, valid := row.lovelace()
 	if !valid {
-		return Escrow{}, fmt.Errorf("Koios did not report the value of escrow %s; refusing to guess whether it is funded.", canonical)
+		return escrowOutput{}, fmt.Errorf("Koios did not report the value of escrow %s; refusing to guess whether it is funded.", canonical)
 	}
 	if remainder := lovelace - posted.price; remainder < posted.buyerBond || remainder-posted.buyerBond < posted.supplierBond {
 		owed := big.NewInt(posted.price)
 		owed.Add(owed, big.NewInt(posted.buyerBond))
 		owed.Add(owed, big.NewInt(posted.supplierBond))
-		return Escrow{}, fmt.Errorf("Escrow %s is not funded: its datum owes %s lovelace but the output holds %d; refusing to treat it as an escrow.", canonical, owed, lovelace)
+		return escrowOutput{}, fmt.Errorf("Escrow %s is not funded: its datum owes %s lovelace but the output holds %d; refusing to treat it as an escrow.", canonical, owed, lovelace)
 	}
+	return escrowOutput{ref: root, datum: posted, address: row.Address, credential: credential,
+		identity: identity, spent: *row.Spent, lovelace: lovelace}, nil
+}
 
-	live, err := readEscrowNodeRef(ctx, c, root)
+// resolveEscrowOutput confirms the live output on the node. No continuation
+// is distinct from incomplete or conflicting chain data.
+func resolveEscrowOutput(ctx context.Context, c *provider.Client, d *deployment.Deployment, root escrowOutput) (*escrowLive, error) {
+	canonical := root.ref.String()
+	live, err := readEscrowNodeRef(ctx, c, root.ref)
 	if err != nil {
-		return Escrow{}, fmt.Errorf("Could not read escrow %s from the node: %w", canonical, err)
+		return nil, fmt.Errorf("Could not read escrow %s from the node: %w", canonical, err)
 	}
 	disagree := func(detail string) error {
 		return fmt.Errorf("Koios and the node disagree about escrow %s: %s; retry in a minute.", canonical, detail)
 	}
-	chosen := escrowCandidate{ref: root, datum: posted}
+	chosen := escrowCandidate{ref: root.ref, datum: root.datum}
 	exactAddress := ""
-	if *row.Spent {
+	if root.spent {
 		if live != nil {
-			return Escrow{}, disagree("Koios says it is spent, the node still lists it as unspent (one of them is behind)")
+			return nil, disagree("Koios says it is spent, the node still lists it as unspent (one of them is behind)")
 		}
-		if identity {
+		if root.identity {
 			exactAddress = d.EscrowAddress
 		}
-		chosen, err = followEscrow(ctx, c, chosen, lovelace, credential, exactAddress, identity)
-		if err != nil {
-			return Escrow{}, err
+		chosen, err = followEscrow(ctx, c, chosen, root.lovelace, root.credential, exactAddress, root.identity)
+		if err != nil || chosen.ref.hash == "" {
+			return nil, err
 		}
 		live, err = readEscrowNodeRef(ctx, c, chosen.ref)
 		if err != nil {
-			return Escrow{}, fmt.Errorf("Could not read escrow %s from the node: %w", canonical, err)
+			return nil, fmt.Errorf("Could not read escrow %s from the node: %w", canonical, err)
 		}
 		if live == nil {
-			return Escrow{}, disagree(fmt.Sprintf("Koios lists %s as its live continuation, the node does not list it (one of them is behind)", chosen.ref))
+			return nil, disagree(fmt.Sprintf("Koios lists %s as its live continuation, the node does not list it (one of them is behind)", chosen.ref))
 		}
 	} else if live == nil {
-		return Escrow{}, disagree("Koios says it is unspent, the node does not list it (one of them is behind)")
+		return nil, disagree("Koios says it is unspent, the node does not list it (one of them is behind)")
 	}
 
 	address := live.Output.Address()
 	datum := live.Output.Datum()
-	if escrowScriptCredential(address) != credential || (exactAddress != "" && address.String() != exactAddress) || datum == nil || len(datum.Cbor()) == 0 {
-		return Escrow{}, disagree(fmt.Sprintf("the node lists %s but not as an escrow output (no escrow payment credential or no inline datum)", chosen.ref))
+	if escrowScriptCredential(address) != root.credential || (exactAddress != "" && address.String() != exactAddress) || datum == nil || len(datum.Cbor()) == 0 {
+		return nil, disagree(fmt.Sprintf("the node lists %s but not as an escrow output (no escrow payment credential or no inline datum)", chosen.ref))
 	}
 	if !chosen.datum.constr.Equal(datum.Data) {
-		return Escrow{}, disagree(fmt.Sprintf("the datum the node holds at %s differs from the one Koios reports", chosen.ref))
+		return nil, disagree(fmt.Sprintf("the datum the node holds at %s differs from the one Koios reports", chosen.ref))
 	}
-	if amount := live.Output.Amount(); !amount.IsInt64() || amount.Int64() != lovelace {
-		return Escrow{}, disagree(fmt.Sprintf("the node holds %s lovelace at %s where Koios reports %d", amount, chosen.ref, lovelace))
+	if amount := live.Output.Amount(); !amount.IsInt64() || amount.Int64() != root.lovelace {
+		return nil, disagree(fmt.Sprintf("the node holds %s lovelace at %s where Koios reports %d", amount, chosen.ref, root.lovelace))
 	}
-	return resolvedEscrow(canonical, *live, chosen.datum, identity)
+	return &escrowLive{utxo: *live, datum: chosen.datum}, nil
 }
 
 func resolvedEscrow(ref string, live common.Utxo, d escrowDatum, identity bool) (Escrow, error) {
@@ -185,6 +248,7 @@ func resolvedEscrow(ref string, live common.Utxo, d escrowDatum, identity bool) 
 		Buyer:          d.fieldHex(escrowBuyer),
 		Supplier:       d.fieldHex(escrowSupplier),
 		State:          escrowStateNames[d.state],
+		DeliverBy:      d.constr.Fields[escrowDeliverBy].(*data.Integer).Inner.Int64(),
 		SubmittedAt:    d.submittedAt,
 		HasSubmittedAt: d.hasSubmittedAt,
 		Price:          d.price,
@@ -196,7 +260,8 @@ func resolvedEscrow(ref string, live common.Utxo, d escrowDatum, identity bool) 
 	}
 	if d.refund != nil {
 		if d.refund.pointer {
-			return Escrow{}, fmt.Errorf("The escrow refunds to a pointer address, which these tools cannot pay; nothing was built. (escrow %s)", ref)
+			out.refundPointer = true
+			return out, nil
 		}
 		out.RefundAddress = d.refund.address.String()
 		if d.refund.inline {
@@ -217,10 +282,10 @@ func followEscrow(ctx context.Context, c *provider.Client, root escrowCandidate,
 	}
 	candidates, err := readEscrowCandidates(ctx, c, root, lovelace, credential, exactAddress, prompt, identity)
 	if err != nil {
-		return escrowCandidate{}, fmt.Errorf("Could not read escrow %s: %w", root.ref, err)
+		return escrowCandidate{}, &escrowKoiosError{root.ref, "credential_utxos", err}
 	}
 	if len(candidates) == 0 {
-		return escrowCandidate{}, fmt.Errorf("No live continuation of escrow %s found (spent, or not yet indexed); retry or check the explorer.", root.ref)
+		return escrowCandidate{}, nil
 	}
 
 	var hashes []string
@@ -231,7 +296,7 @@ func followEscrow(ctx context.Context, c *provider.Client, root escrowCandidate,
 	}
 	spentBy, err := readEscrowInputs(ctx, c, hashes, credential)
 	if err != nil {
-		return escrowCandidate{}, fmt.Errorf("Could not read escrow %s: %w", root.ref, err)
+		return escrowCandidate{}, &escrowKoiosError{root.ref, "tx_info", err}
 	}
 	var middleHashes []string
 	for _, candidate := range candidates {
@@ -243,7 +308,7 @@ func followEscrow(ctx context.Context, c *provider.Client, root escrowCandidate,
 	}
 	middle, err := readEscrowInputs(ctx, c, middleHashes, credential)
 	if err != nil {
-		return escrowCandidate{}, fmt.Errorf("Could not read escrow %s: %w", root.ref, err)
+		return escrowCandidate{}, &escrowKoiosError{root.ref, "tx_info", err}
 	}
 
 	var chosen escrowCandidate

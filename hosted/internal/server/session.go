@@ -5,12 +5,21 @@ import (
 	"context"
 	"crypto/rand"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type sessionKey struct{}
+
+// Identity is the authenticated quota key, not a name supplied in tool arguments.
+func Identity(ctx context.Context) string {
+	if s, ok := ctx.Value(sessionKey{}).(*session); ok {
+		return s.identity
+	}
+	return ""
+}
 
 // Capture the SDK connection so eviction closes its streams immediately. A
 // graceful ServerSession.Close waits on in-flight tools before closing them.
@@ -29,6 +38,7 @@ type session struct {
 	identity  string
 	transport sessionTransport
 	sdk       *mcp.ServerSession
+	busy      atomic.Int64
 
 	// Guarded by the registry mutex.
 	elem     *list.Element

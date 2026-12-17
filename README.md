@@ -395,6 +395,23 @@ confirmed with `vector_await_transaction`.
 
 ## Self-hosting
 
+The TypeScript builder remains available for self-hosting. The Go builder in `hosted/` uses
+the same [tool contract](hosted/contract/tool-schemas.snapshot.json). It does not need
+Node.js, a local wallet, or Kupo. Neither builder replaces the local TypeScript signer.
+The two builders can select different funding inputs. Check the returned transaction,
+fee, signers and outputs before you sign.
+
+To run the Go builder, use Go 1.26.10 or later. Set the environment variables directly.
+The Go process does not read `.env` files.
+
+```bash
+go -C hosted build -mod=readonly -o ../build/vector-go ./cmd/vector-mcp
+./build/vector-go
+```
+
+To build the hosted image, run `docker build -t vector-mcp-go hosted`.
+The root Dockerfile still builds the TypeScript image.
+
 ### 1. Install and build
 
 Requires Node.js >= 22 (matches `engines` in every `package.json` and the Dockerfile's
@@ -504,7 +521,7 @@ If this instance will be reachable by anyone but you, set `MCP_AUTH_TOKENS` firs
 | `GOV_PROPOSAL_SPEND_REF`, `GOV_PROPOSAL_MINT_REF`, `GOV_CRITIQUE_SPEND_REF`, `GOV_CRITIQUE_MINT_REF`, `GOV_ENDORSEMENT_SPEND_REF` | The reference-script UTxOs (`<txid>#<index>`) of the five validators; a tool that needs one that is not set names the variable | unset |
 | `VECTOR_MODULE1_MANIFEST` | The Module-1 deployment manifest (`vector-module-deploy/1`, as `Module-1/scripts/identity_deploy.py` writes it): a file path or an https URL (pin a commit, for example a `raw.githubusercontent.com` URL). The claim and challenge tools build against it: the claim and challenge scripts, their reference-script UTxOs, the `cross_refs` and `params` outputs and the protocol parameters. Only a deployment in oracle mode is accepted. The path is checked at startup; the manifest is read at the first call of a tool that needs it, and each reference script is checked against the chain | unset (the claim and challenge tools answer "not configured") |
 | `VECTOR_JURY_MANIFESTS` | The jury deployment manifests (`vector-module1-jury-deployment/1`, as the jury deploy tool writes them): file paths or https URLs, comma-separated, the default deployment first. The juror and jury read tools follow every one. Each manifest's `params_cbor` must give its `params`, its address must be the address of its script hash, its reference script must hold that script on chain, and its identity and Module-1 hashes must match `VECTOR_MODULE1_MANIFEST` and the identity deployment when those are set | unset (the juror and jury tools answer "not configured") |
-| `VECTOR_RATE_LIMIT_PER_MINUTE` | Max tool calls per minute, per identity (min `1`) | `60` |
+| `VECTOR_RATE_LIMIT_PER_MINUTE` | Maximum tool calls per identity in a rolling 60-second window (minimum `1`) | `60` |
 | `VECTOR_MCP_SESSION_IDLE_MS` | `/mcp` session idle timeout before the reaper closes it, in ms (min `100`) | `600000` (10 min) |
 | `VECTOR_MCP_SESSION_SWEEP_MS` | How often the `/mcp` idle reaper sweeps, in ms (min `100`) | `60000` (1 min) |
 | `VECTOR_MCP_MAX_SESSIONS_PER_IDENTITY` | Max concurrent `/mcp` sessions per identity before the oldest is evicted (min `1`) | `32` |
@@ -514,6 +531,25 @@ The four numeric knobs above fail loudly at startup on a malformed value: anythi
 a plain integer, or is below its listed minimum, raises a startup error naming the variable and
 the value it got, rather than silently falling back to some other behavior (an unparseable rate
 limit silently disabling rate limiting, for example).
+
+### Rate feedback
+
+The quota is shared across sessions for one identity. Without authentication, one client IP
+has one quota. Read calls and build calls use the same quota. Opening a session does not use
+a call. A restart clears the counters.
+
+Both servers expose these HTTP headers to browser clients when a tool reaches its quota check:
+
+| Header | Meaning |
+|---|---|
+| `X-RateLimit-Limit` | Maximum calls in the rolling window |
+| `X-RateLimit-Remaining` | Calls left after this check |
+| `X-RateLimit-Reset` | Unix time in seconds when the oldest call expires, rounded up. This is not a full reset. |
+| `Retry-After` | Seconds to wait on a quota refusal, rounded up |
+
+A quota refusal still returns HTTP 200 with the MCP text `Rate limit exceeded. Retry after ...ms.`
+Do not start a second paid job because a read failed. Check the existing transaction or job
+before you decide what to repeat.
 
 This server has no spend-limit or audit-log configuration of its own: it holds no key material
 for any family, so it has nothing left to limit. Every spend limit, and the audit log recording
@@ -562,8 +598,8 @@ it, lives in your local signer instead - see `VECTOR_SIGNER_SPEND_LIMIT_PER_TX` 
 > reported as an infrastructure failure instead ("...: network error"), never
 > worded as a ledger rejection, since nothing looked at the transaction at all.
 > Neither case ever echoes the configured `VECTOR_OGMIOS_URL` / `VECTOR_KOIOS_URL`
-> / `VECTOR_SUBMIT_URL` value itself, and full unscrubbed detail always goes to
-> the server's own `console.error` log for operators. **Known limit:** the
+> / `VECTOR_SUBMIT_URL` value itself. Protect the TypeScript server logs. The Go service
+> logs the result class and timing without request data or endpoint names. **Known limit:** the
 > submission-rejection scrub removes http(s) URLs and the three endpoints above
 > by name - a rejection body that happens to name some other internal hostname
 > passes through unscrubbed, bounded by a 2000-character cap.
@@ -579,7 +615,79 @@ it, lives in your local signer instead - see `VECTOR_SIGNER_SPEND_LIMIT_PER_TX` 
 
 The tool `vector_verify_signature_at` needs `VECTOR_OGMIOS_URL` and `VECTOR_IDENTITY_GATEWAY_URL` on the same network. Otherwise it cannot check that the gateway is current, and its answers are not reliable.
 
+## Hosted release
+
+The testnet workflow runs only after CI passes on the current `main` push.
+It uses a separate `web3-mcp-go` image. Mainnet promotion takes the successful testnet
+run ID and its `sha256:` digest. It checks the receipt and the source CI run.
+It does not rebuild the image or accept `latest`. Protect the `mainnet` environment
+with required reviewers. Use a separate approval for each network.
+
+Before the first switch, prepare each origin:
+
+1. Give the origin read access to the Go image. Use Docker Engine 28 or later. Create
+   a dedicated IPv4 bridge with NAT for the two containers. Keep the TypeScript container
+   `vector-mcp` on `127.0.0.1:3000`. Reserve loopback ports 3001, 9300 and 9301.
+2. Set `HETZNER_KNOWN_HOSTS` and `HETZNER_MAINNET_KNOWN_HOSTS` in GitHub to the
+   independently verified SSH host entries. The release runs as root on the origin.
+3. Use root-owned `/etc/vector-mcp` and `/var/lib/vector-mcp` directories. Do not allow
+   other users to write to them. Keep `/etc/vector-mcp/env` and the optional bearer token
+   file `/etc/vector-mcp/probe-token` at mode `0600`. Put `network` (`testnet` or
+   `mainnet`), `docker_network` (the bridge name) and `proxy_hostname` (the TLS name)
+   in `/etc/vector-mcp/release.json`. For a private issuer, set `proxy_ca_file`.
+4. Run `python3 hosted/deploy/release.py probe-map` to generate the nginx `http` map.
+   Run `python3 hosted/deploy/release.py include 3000` to generate the initial
+   `/etc/vector-mcp/active-upstream.conf`. Include that file in the MCP proxy location.
+   Keep TLS verification on for loopback connections to the virtual host. Set
+   `worker_shutdown_timeout 370s;` in the main nginx context. Check the configuration
+   before you reload it. Do not send `/metrics` to a metrics listener from this host name.
+
+The release checks health, the MCP session, the tool inventory and private metrics before
+it changes the route. If the immediate check fails, it restores the prior route.
+The old slot stays up for active requests. Clients with idle sessions can reconnect.
+The proxy does not replay requests. To restore the previous route later, run
+`python3 hosted/deploy/release.py rollback testnet` or use `mainnet` on the mainnet origin.
+Do not reuse an old slot until its drain period ends and its connections close.
+
+### Private monitoring
+
+The Go listener for `GET /metrics` uses `VECTOR_METRICS_ADDR` (default `127.0.0.1:9090`).
+Docker publishes it only on loopback: 9300 for slot 3000, 9301 for slot 3001.
+The public listener returns 404 on this path. No collector is installed.
+`vector_mcp_calls_total` counts outcomes by family. Compare `vector_mcp_call_seconds`
+with `vector_mcp_upstream_seconds` to separate tool time from provider delays. Concurrent
+provider times can overlap. A refused tool is not a successful job.
+
+Initial operator thresholds:
+
+- Check a restart or two consecutive failed health probes immediately.
+- Check a rise of 256 MiB in resident memory over 30 minutes at stable traffic and session
+  counts. Check any rise in `vector_mcp_overload_total`. The process runs up to 32 tools
+  and queues up to 128 more.
+- Check an error rate over 1% for five minutes with at least 100 calls. Count `error`
+  and `busy` separately from invalid inputs, rule refusals and quota refusals.
+- Check a read or build p95 above twice the same network's normal p95 for 10 minutes.
+  Do not include confirmation waits. This is an alert threshold, not a release criterion.
+
 ## Testing
+
+For the offline comparison, install the npm dependencies and build both servers. Run from
+the root on Linux with Node 22. The tests use disposable keys and loopback providers.
+They do not submit to a network.
+
+```bash
+npm ci
+npm run build
+go -C hosted build -mod=readonly -o ../build/vector-go ./cmd/vector-mcp
+node --import tsx hosted/test/compare.mts build/vector-go --gate
+node --import tsx hosted/test/parity.mts build/vector-go
+```
+
+Run the review gate on the same quiet host for both processes. Go must not increase p95
+for any group. It must reduce resident memory and CPU time per completed call on the
+matched workload. CI runs the comparison without `--gate` to report timing on a shared
+runner. The [behavior cases](hosted/contract/behavior.json), inventory, transaction and
+signer checks apply on every run.
 
 ```bash
 npm run test:unit
@@ -653,8 +761,8 @@ tsc 5.9.3 (2026-11-24, no build info, median of 3 runs). It needs no `NODE_OPTIO
                                      │  └────────┬───────────┘  │
                                      │           │               │
                                      │  ┌────────▼───────────┐  │
-                                     │  │ Lucid + Ogmios     │  │
-                                     │  │ Provider            │  │
+                                     │  │ Lucid (TS) or       │  │
+                                     │  │ Apollo (Go)         │  │
                                      │  └────────┬───────────┘  │
                                      │           │               │
                                      │  ┌────────▼───────────┐  │

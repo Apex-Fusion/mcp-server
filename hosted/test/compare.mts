@@ -1,20 +1,15 @@
 // Run from the repo root with Node 22: node --import tsx hosted/test/compare.mts [go-binary]
 // Only loopback HTTP and disposable keys. The two processes get the same ledger state.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
-import { resolve } from 'node:path';
-import { CML, SLOT_CONFIG_NETWORK, createCostModels, credentialToAddress, type UTxO } from '@lucid-evolution/lucid';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { CONFIG_SEED, DEPLOYMENT, LEGACY_IDS, REF_UTXOS } from '../../packages/builder/test/fixtures/identity-world.ts';
-import { FIXTURE_UTXOS, fixtureProtocolParameters } from '../../packages/builder/test/fixtures/fixture-provider.ts';
+import { createServer } from 'node:http';
+import { CML, SLOT_CONFIG_NETWORK, createCostModels, credentialToAddress } from '@lucid-evolution/lucid';
+import { DEPLOYMENT, REF_UTXOS } from '../../packages/builder/test/fixtures/identity-world.ts';
+import { FIXTURE_UTXOS } from '../../packages/builder/test/fixtures/fixture-provider.ts';
+import { pp, params, toNode, listen, identityConfig, withBuilder } from './offline.mts';
 import { CHAIN_TXS, CLAIM_TX, ESCROW_REF, POST_TX, SUBMIT_TX, chainFake, escrowUtxo, identityEscrow, submitted, supplierEnterprise } from '../../packages/builder/test/fixtures/escrow-identity.fixture.ts';
 import { uplcEvaluatingProvider } from '../../packages/builder/test/fixtures/uplc-node.fixture.ts';
 import { encodeVaultDatum, plutusAddressFromBech32 } from '../../packages/builder/src/vector/identity-codec.ts';
-import { allowlistRoot } from '../../packages/builder/src/vector/identity-rules.ts';
 import { signTransaction } from '../../packages/signer/src/sign.ts';
 
 const key = CML.PrivateKey.generate_ed25519();
@@ -33,25 +28,6 @@ const foreign = { ...wallet[0], address: supplierEnterprise, txHash: 'ff'.repeat
 const nodeOutputs = [...wallet, foreign, live, reference];
 const phaseTwo = uplcEvaluatingProvider(nodeOutputs, 0);
 const koios = chainFake({ live: [live], spent: [escrowUtxo(POST_TX, posted), escrowUtxo(CLAIM_TX, { ...posted, state: 'Claimed' })], txs: CHAIN_TXS });
-const pp = fixtureProtocolParameters();
-const params = {
-  version: { major: 10, minor: 0 }, minFeeCoefficient: pp.minFeeA, minFeeConstant: { ada: { lovelace: pp.minFeeB } },
-  maxTransactionSize: { bytes: pp.maxTxSize }, maxValueSize: { bytes: pp.maxValSize },
-  stakeCredentialDeposit: { ada: { lovelace: Number(pp.keyDeposit) } }, stakePoolDeposit: { ada: { lovelace: Number(pp.poolDeposit) } },
-  minUtxoDepositCoefficient: Number(pp.coinsPerUtxoByte), scriptExecutionPrices: { memory: '577/10000', cpu: '721/10000000' },
-  maxExecutionUnitsPerTransaction: { memory: Number(pp.maxTxExMem), cpu: Number(pp.maxTxExSteps) },
-  maxCollateralInputs: pp.maxCollateralInputs, collateralPercentage: pp.collateralPercentage,
-  minFeeReferenceScripts: { base: pp.minFeeRefScriptCostPerByte, range: 25600, multiplier: '6/5' },
-  plutusCostModels: { 'plutus:v1': pp.costModels.PlutusV1, 'plutus:v2': pp.costModels.PlutusV2, 'plutus:v3': pp.costModels.PlutusV3 },
-};
-function toNode(u: UTxO) {
-  const value: Record<string, Record<string, number>> = { ada: { lovelace: Number(u.assets.lovelace) } };
-  for (const [asset, amount] of Object.entries(u.assets)) {
-    if (asset !== 'lovelace') (value[asset.slice(0,56)] ??= {})[asset.slice(56)] = Number(amount);
-  }
-  return { transaction: { id: u.txHash }, index: u.outputIndex, address: u.address, value, datum: u.datum,
-    script: u.scriptRef ? { language: 'plutus:v3', cbor: u.scriptRef.script } : undefined };
-}
 const upstream = createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) body += chunk;
@@ -76,11 +52,6 @@ const upstream = createServer(async (req, res) => {
   }
   res.end(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }));
 });
-async function listen(s: Server) {
-  s.listen(0, '127.0.0.1'); await once(s, 'listening');
-  const addr = s.address(); assert.ok(addr && typeof addr !== 'string');
-  return addr.port;
-}
 
 // The original signer and Aiken evaluator are independent of the Go transaction library.
 async function checkAccept(text: string) {
@@ -131,28 +102,7 @@ async function checkAccept(text: string) {
 }
 
 async function run(binary: string | undefined, url: string) {
-  const slot = createServer(); const port = await listen(slot);
-  slot.close(); await once(slot, 'close');
-  const child = spawn(binary ? resolve(binary) : process.execPath, binary ? [] : ['packages/builder/build/index.js'], { env: {
-    PATH: process.env.PATH, PORT: String(port), VECTOR_OGMIOS_URL: url, VECTOR_KOIOS_URL: url, VECTOR_SUBMIT_URL: url,
-    VECTOR_RATE_LIMIT_PER_MINUTE: '5000', VECTOR_IDENTITY_LEGACY_ROOT: allowlistRoot(LEGACY_IDS),
-    VECTOR_IDENTITY_CONFIG_SEED: `${CONFIG_SEED.txHash}#${CONFIG_SEED.outputIndex}`, VECTOR_IDENTITY_POLICY_ID: DEPLOYMENT.identity.hash,
-    VECTOR_IDENTITY_ESCROW_REF_UTXO: `${reference.txHash}#${reference.outputIndex}`,
-  }, stdio: ['ignore','ignore','pipe'] });
-  const closed = once(child, 'exit');
-  const client = new Client({name:'offline-compare', version:'1'});
-  const base = `http://127.0.0.1:${port}`;
-  try {
-    const ready = new Promise<void>((ok, fail) => {
-      const timer = setTimeout(() => fail(Error('server did not start')), 12000);
-      child.stderr.on('data', line => {
-        if (String(line).includes('listening on port')) { clearTimeout(timer); ok(); }
-        else if (/error|panic/i.test(String(line))) process.stderr.write(line);
-      });
-      child.once('exit', code => { clearTimeout(timer); fail(Error(`server exited with ${code}`)); });
-    });
-    await ready;
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
+  return withBuilder(binary, url, identityConfig(), async (client, pid) => {
     const snapshot = JSON.parse(readFileSync('hosted/contract/tool-schemas.snapshot.json', 'utf8'));
     const { tools } = await client.listTools();
     for (const name of ['vector_get_utxos', 'vector_build_marketplace_accept']) {
@@ -166,6 +116,7 @@ async function run(binary: string | undefined, url: string) {
       return item.text;
     }
     const read = () => ask('vector_get_utxos', {address});
+    const send = () => ask('vector_build_send_apex', {changeAddress:address,recipientAddress:supplierEnterprise,amount:2.05});
     const accept = (changeAddress=address) => ask('vector_build_marketplace_accept', {changeAddress,escrow_ref:ESCROW_REF});
     const listing = await read();
     assert.match(listing, /Total: 3 UTxO\(s\)/); assert.match(listing, /10\.000000 AP3X \+ 1 token\(s\)/);
@@ -173,26 +124,45 @@ async function run(binary: string | undefined, url: string) {
     assert.match(refused, /^Failed to build accept: This escrow was posted by another key; you are not the buyer/);
     const accepted = await checkAccept(await accept());
     console.log(binary ? 'Go' : 'TypeScript', accepted);
-    const proc = () => readFileSync(`/proc/${child.pid}/stat`,'utf8').split(' ');
+    const proc = () => readFileSync(`/proc/${pid}/stat`,'utf8').split(' ');
     const cpu = () => { const fields = proc(); return Number(fields[13])+Number(fields[14]); };
-    const rss = () => Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${child.pid}/status`,'utf8'))![1]);
-    for (const [kind,count,parallel,op] of [['read',60,1,read],['burst',48,6,read],['accept',10,1,()=>accept()]] as const) {
+    const memory = (key: string) => Number(readFileSync(`/proc/${pid}/status`,'utf8').split(key + ':')[1].trim().split(' ')[0]);
+    const headings = {read:'# UTxOs for',burst:'# UTxOs for',transfer:'# Unsigned Transaction Built',accept:'# Unsigned Accept Built'};
+    const groups=[];
+    for (const [kind,count,parallel,op] of [['read',60,1,read],['burst',48,6,read],['transfer',24,1,send],['accept',10,1,()=>accept()]] as const) {
       const samples: number[] = [];
       const start = cpu();
       for (let i=0;i<count;i+=parallel) await Promise.all(Array.from({length:parallel},async()=>{
         const t=performance.now(); const response=await op(); samples.push(performance.now()-t);
-        assert.ok(response.startsWith(kind==='accept'?'# Unsigned Accept Built':'# UTxOs for'),response.slice(0,300));
+        assert.ok(response.startsWith(headings[kind]),response.slice(0,300));
       }));
       samples.sort((x,y)=>x-y);
-      console.log(JSON.stringify({kind,count,parallel,rssKiB:rss(),cpuTicks:cpu()-start, p50_ms:samples[Math.ceil(.50*count)-1],p95_ms:samples[Math.ceil(.95*count)-1]}));
+      const metric={kind,count,parallel,rssKiB:memory('VmRSS'),peakKiB:memory('VmHWM'),cpuTicks:cpu()-start,
+        p50_ms:samples[Math.ceil(.50*count)-1],p95_ms:samples[Math.ceil(.95*count)-1]};
+      groups.push(metric);
+      console.log(JSON.stringify(metric));
     }
-    return {listing,refused,refund:accepted.refund,script:accepted.script};
-  } finally {
-    await client.close().catch(()=>{}); child.kill(); await closed;
-  }
+    const cpuTicks=groups.reduce((total,g)=>total+g.cpuTicks,0);
+    return {groups,cpuTicks,rssKiB:memory('VmRSS'),result:{listing,refused,refund:accepted.refund,script:accepted.script}};
+  });
 }
 try {
   const url = `http://127.0.0.1:${await listen(upstream)}`;
   const baseline = await run(undefined,url);
-  if (process.argv[2]) assert.deepEqual(await run(process.argv[2],url),baseline);
+  if (process.argv[2]) {
+    const go=await run(process.argv[2],url);
+    assert.deepEqual(go.result,baseline.result);
+    // Use a quiet, matched host for review. Shared CI records the timings
+    // but never decides a release from a contended worker.
+    if (process.argv.includes('--gate')) {
+      for (const [i,before] of baseline.groups.entries()) {
+        const after=go.groups[i];
+        assert.equal(after.count,before.count);
+        assert.ok(after.p95_ms<=before.p95_ms,`${after.kind} p95 increased from ${before.p95_ms} to ${after.p95_ms} ms`);
+      }
+      assert.ok(go.cpuTicks<baseline.cpuTicks,'CPU time per completed call did not fall');
+      assert.ok(go.rssKiB<baseline.rssKiB,'resident memory did not fall');
+      console.log('Release comparison passed: no p95 regression, lower CPU and resident memory.');
+    }
+  }
 } finally { upstream.close(); }
