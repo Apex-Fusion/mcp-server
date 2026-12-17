@@ -31,6 +31,7 @@ jobs:
     outputs:
       digest: ${{ steps.receipt.outputs.digest }}
       tools: ${{ steps.receipt.outputs.tools }}
+      sha: ${{ steps.receipt.outputs.sha }}
     steps:
       - name: Verify the testnet run
         id: run
@@ -82,27 +83,47 @@ jobs:
             }
             core.setOutput('digest', receipt.digest);
             core.setOutput('tools', receipt.tools);
+            core.setOutput('sha', receipt.sha);
             await core.summary.addRaw(`Checked testnet digest: \`${receipt.digest}\` at \`${receipt.sha}\`.\n`).write();
 
   deploy-mainnet:
     needs: verify-testnet
     runs-on: self-hosted
-    timeout-minutes: 20
+    timeout-minutes: 30
     environment: mainnet
     permissions:
       contents: read
+    env:
+      CHECKED_SHA: ${{ needs.verify-testnet.outputs.sha }}
+      DIGEST: ${{ needs.verify-testnet.outputs.digest }}
+      TOOLS: ${{ needs.verify-testnet.outputs.tools }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.verify-testnet.outputs.sha }}
           persist-credentials: false
 
-      - name: Promote the verified digest and check the mainnet route
+      - name: Wait for the mainnet drain window
+        id: drain
         env:
-          DIGEST: ${{ needs.verify-testnet.outputs.digest }}
-          TOOLS: ${{ needs.verify-testnet.outputs.tools }}
           DEPLOY_USER: ${{ secrets.HETZNER_MAINNET_USER }}
           DEPLOY_HOST: ${{ secrets.HETZNER_MAINNET_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.HETZNER_MAINNET_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.HETZNER_MAINNET_KNOWN_HOSTS }}
-        run: bash hosted/deploy/ssh-release.sh mainnet "$DIGEST" "$TOOLS"
+        run: |
+          guard=$(bash hosted/deploy/ssh-release.sh wait mainnet "$DIGEST" "$TOOLS")
+          printf 'route_guard=%s\n' "$guard" >> "$GITHUB_OUTPUT"
+
+      - name: Promote the verified digest and check the mainnet route
+        env:
+          ROUTE_GUARD: ${{ steps.drain.outputs.route_guard }}
+          DEPLOY_USER: ${{ secrets.HETZNER_MAINNET_USER }}
+          DEPLOY_HOST: ${{ secrets.HETZNER_MAINNET_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.HETZNER_MAINNET_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.HETZNER_MAINNET_KNOWN_HOSTS }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$CHECKED_SHA" ]]; then
+            echo 'The checked source does not match the testnet receipt.' >&2
+            exit 1
+          fi
+          bash hosted/deploy/ssh-release.sh deploy mainnet "$DIGEST" "$TOOLS" "$ROUTE_GUARD"

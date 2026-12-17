@@ -121,6 +121,11 @@ Each build tool here and under Smart Contracts lists the key hashes that must si
 transaction names as a required signer) before the unsigned CBOR, and as `required_signers` in its JSON block, as the identity and
 marketplace tools do. The ledger refuses a transaction that is submitted without these signatures.
 
+Check the amount before you sign. If a payment is below the ledger minimum for that
+output, the builder raises it to the minimum. `vector_build_send_apex` shows the amount
+the recipient gets. `vector_build_transaction` shows the sum of the recipient outputs,
+without change. Do not specify a different amount in `assets.lovelace`.
+
 | Tool | Description |
 |------|-------------|
 | `vector_build_send_apex` | Build an unsigned AP3X transfer (keyless - sign with the local signer) |
@@ -620,40 +625,84 @@ The tool `vector_verify_signature_at` needs `VECTOR_OGMIOS_URL` and `VECTOR_IDEN
 The testnet workflow runs only after CI passes on the current `main` push.
 It uses a separate `web3-mcp-go` image. Mainnet promotion takes the successful testnet
 run ID and its `sha256:` digest. It checks the receipt and the source CI run.
-It does not rebuild the image or accept `latest`. Protect the `mainnet` environment
-with required reviewers. Use a separate approval for each network.
+It uses the release code from the source commit in that receipt. It does not rebuild
+the image or accept `latest`. Protect the `mainnet` environment with required reviewers.
+Use a separate approval for each network.
 
 Before the first switch, prepare each origin:
 
 1. Give the origin read access to the Go image. Use Docker Engine 28 or later. Create
-   a dedicated IPv4 bridge with NAT for the two containers. Keep the TypeScript container
-   `vector-mcp` on `127.0.0.1:3000`. Reserve loopback ports 3001, 9300 and 9301.
+   a dedicated IPv4 bridge with NAT for the slots. Keep the TypeScript container
+   `vector-mcp` on `127.0.0.1:3000`. Leave ports 3001, 3002, 9300, 9301 and 9302 free.
+   The third slot lets a candidate start while the active and rollback slots stay up.
+   Do not run a second deploy job that restarts or replaces these containers.
 2. Set `HETZNER_KNOWN_HOSTS` and `HETZNER_MAINNET_KNOWN_HOSTS` in GitHub to the
    independently verified SSH host entries. The release runs as root on the origin.
-3. Use root-owned `/etc/vector-mcp` and `/var/lib/vector-mcp` directories. Do not allow
-   other users to write to them. Keep `/etc/vector-mcp/env` and the optional bearer token
-   file `/etc/vector-mcp/probe-token` at mode `0600`. Put `network` (`testnet` or
-   `mainnet`), `docker_network` (the bridge name) and `proxy_hostname` (the TLS name)
-   in `/etc/vector-mcp/release.json`. For a private issuer, set `proxy_ca_file`.
-4. Run `python3 hosted/deploy/release.py probe-map` to generate the nginx `http` map.
+3. Use root-owned `/etc/vector-mcp` and `/var/lib/vector-mcp` directories. Do not let
+   other users write to them. Use mode `0600` for `/etc/vector-mcp/env` and the optional
+   `/etc/vector-mcp/probe-token` bearer token file. Keep that token valid on the active,
+   candidate, and rollback slots during an auth change. Use one `NAME=value` assignment
+   per line in `env`. The release sets `PORT` and `VECTOR_METRICS_ADDR` itself.
+4. Set these keys in `/etc/vector-mcp/release.json` on each origin:
+   - `network`: `testnet` or `mainnet`.
+   - `docker_network`: the dedicated bridge name.
+   - `proxy_hostname`: the TLS name. Set `proxy_ca_file` for a private issuer.
+   - `network_magic`: the positive integer from the approved Vector Shelley genesis
+     for this network. Do not copy it from the endpoint under test.
+   - `endpoints`: a map of approved HTTPS URLs for this network. Include
+     `VECTOR_OGMIOS_URL`, `VECTOR_KOIOS_URL`, `VECTOR_SUBMIT_URL`, `VECTOR_EXPLORER_URL`,
+     `VECTOR_IDENTITY_GATEWAY_URL`, `VECTOR_MARKETPLACE_INDEXER_URL`, and `VECTOR_BLOCKFROST_URL`.
+     Include `VECTOR_IDENTITY_ALLOWLIST_URL` if enabled. Use these exact values in `env`.
+     Do not put credentials, a query, or a fragment in a URL.
+   - `families`: the list of deployments to enable. Use `identity`, `governance`, `module1`,
+     and `jury` as applicable. Use `[]` only if none are intended. Set the required
+     deployment values in `env` for each selected family. Identity needs the sealed config
+     and all seven identity reference UTxOs. Governance needs the current Module-6 config
+     and references. Enable only families with a deployment on this network.
+     For `VECTOR_MODULE1_MANIFEST` and each entry in `VECTOR_JURY_MANIFESTS`, use an
+     immutable HTTPS URL. The hosted scratch image does not accept local manifest files.
+     File paths are still available for self-hosting.
+5. Run `python3 hosted/deploy/release.py probe-map` to generate the nginx `http` map.
    Run `python3 hosted/deploy/release.py include 3000` to generate the initial
-   `/etc/vector-mcp/active-upstream.conf`. Include that file in the MCP proxy location.
+   `/etc/vector-mcp/active-upstream.conf`. Use this route for both `/mcp` and `/health`.
    Keep TLS verification on for loopback connections to the virtual host. Set
    `worker_shutdown_timeout 370s;` in the main nginx context. Check the configuration
-   before you reload it. Do not send `/metrics` to a metrics listener from this host name.
+   before you reload it. Do not forward `/metrics` or `/readyz` to a private listener.
 
-The release checks health, the MCP session, the tool inventory and private metrics before
-it changes the route. If the immediate check fails, it restores the prior route.
-The old slot stays up for active requests. Clients with idle sessions can reconnect.
-The proxy does not replay requests. To restore the previous route later, run
-`python3 hosted/deploy/release.py rollback testnet` or use `mainnet` on the mainnet origin.
-Do not reuse an old slot until its drain period ends and its connections close.
+The release checks a candidate before it changes the route and again immediately after.
+It checks health, the MCP session and tool inventory, and the private metrics listener.
+The private readiness probe reads Ogmios and Koios from the running Go service. It compares
+both network magics with the approved value. It checks the selected deployments on chain.
+Submit must use the approved URL. The probe never submits a transaction, calls a paid tool,
+or builds a transaction. If `env` changes, the same digest starts a new container.
+
+The workflow waits for the 370-second reuse window on the origin. A monotonic clock bounds
+the wait to 400 seconds. It checks for connections to the old loopback slot and for
+old nginx workers before reuse. Testnet checks that the source is still current `main`
+after the wait. If the origin restarts or a rollback or switch changes the route
+during or after the wait, the workflow stops. Start a new run for the new route.
+
+Only new traffic goes to the new route. Existing requests can finish on the old slot.
+Clients with idle sessions can reconnect. The proxy does not replay requests. If a candidate
+fails before the switch, the release removes it. If it fails the immediate check, the release
+restores and checks the last confirmed route. A candidate which could have served stays
+recorded until it drains. The previously confirmed rollback stays available in both cases.
+
+To restore the previous confirmed route, run `python3 hosted/deploy/release.py rollback testnet`
+on the origin. Use `mainnet` for the mainnet origin. After an interrupted switch,
+this command tries to restore the last active slot. If that slot is not ready, the command
+checks the previous confirmed slot before it restores it. An interrupted rollback resumes
+toward the same target. Keep all recorded slots up until they drain.
+Do not change the route or stop the recorded slots by hand. When the TypeScript slot is no
+longer the previous confirmed release and has drained, the release archives its stopped
+container as `vector-mcp-ts-rollback` with automatic restart off.
 
 ### Private monitoring
 
 The Go listener for `GET /metrics` uses `VECTOR_METRICS_ADDR` (default `127.0.0.1:9090`).
-Docker publishes it only on loopback: 9300 for slot 3000, 9301 for slot 3001.
-The public listener returns 404 on this path. No collector is installed.
+Docker publishes it only on loopback: 9300 for slot 3000, 9301 for slot 3001,
+and 9302 for slot 3002. The private listener also serves `GET /readyz`.
+The public listener returns 404 on both paths. No collector is installed.
 `vector_mcp_calls_total` counts outcomes by family. Compare `vector_mcp_call_seconds`
 with `vector_mcp_upstream_seconds` to separate tool time from provider delays. Concurrent
 provider times can overlap. A refused tool is not a successful job.
@@ -687,7 +736,11 @@ Run the review gate on the same quiet host for both processes. Go must not incre
 for any group. It must reduce resident memory and CPU time per completed call on the
 matched workload. CI runs the comparison without `--gate` to report timing on a shared
 runner. The [behavior cases](hosted/contract/behavior.json), inventory, transaction and
-signer checks apply on every run.
+signer checks apply on every run. The comparison builds each transaction type through
+both HTTP servers. It checks the signed size, fees, script execution and spending limits.
+For a sequence of transactions, the next build sees the unspent outputs and change from
+the previous step. The memory comparison uses the median of five idle samples. It cannot
+exclude slow memory growth.
 
 ```bash
 npm run test:unit

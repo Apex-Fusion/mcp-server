@@ -106,7 +106,7 @@ jobs:
   deploy-testnet:
     needs: [checked-commit, build-images]
     runs-on: self-hosted
-    timeout-minutes: 20
+    timeout-minutes: 30
     environment: testnet
     permissions:
       contents: read
@@ -120,7 +120,18 @@ jobs:
           ref: ${{ needs.checked-commit.outputs.sha }}
           persist-credentials: false
 
-      - name: Refuse a superseded testnet run
+      - name: Wait for the testnet drain window
+        id: drain
+        env:
+          DEPLOY_USER: ${{ secrets.HETZNER_USER }}
+          DEPLOY_HOST: ${{ secrets.HETZNER_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
+        run: |
+          guard=$(bash hosted/deploy/ssh-release.sh wait testnet "$DIGEST" "$TOOLS")
+          printf 'route_guard=%s\n' "$guard" >> "$GITHUB_OUTPUT"
+
+      - name: Refuse a superseded testnet run after the wait
         uses: actions/github-script@v7
         with:
           script: |
@@ -129,11 +140,12 @@ jobs:
 
       - name: Deploy the checked digest and verify the testnet route
         env:
+          ROUTE_GUARD: ${{ steps.drain.outputs.route_guard }}
           DEPLOY_USER: ${{ secrets.HETZNER_USER }}
           DEPLOY_HOST: ${{ secrets.HETZNER_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
-        run: bash hosted/deploy/ssh-release.sh testnet "$DIGEST" "$TOOLS"
+        run: bash hosted/deploy/ssh-release.sh deploy testnet "$DIGEST" "$TOOLS" "$ROUTE_GUARD"
 
       - name: Record the digest that passed on testnet
         env:
