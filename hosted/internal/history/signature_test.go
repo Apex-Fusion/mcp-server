@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/contract"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/agents"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 )
@@ -269,6 +270,17 @@ func TestCurrentRevocationDoesNotChangeHistoricalVerdict(t *testing.T) {
 }
 
 func TestRefusalsDoNotReadNodeOrGateway(t *testing.T) {
+	const tool = "vector_verify_signature_at"
+	var tools map[string]struct {
+		Input json.RawMessage `json:"inputSchema"`
+	}
+	if err := json.Unmarshal(contract.ToolSchemas, &tools); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := contract.Compile(tools[tool].Input)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var nodeReads atomic.Int32
 	gatewayReads := 0
 	resolve := func(context.Context, string, agents.ResolutionOptions) (agents.GatewayAnswer, error) {
@@ -292,7 +304,12 @@ func TestRefusalsDoNotReadNodeOrGateway(t *testing.T) {
 	} {
 		args := fixture().args
 		args[tc.field] = tc.value
-		text, err := call(t.Context(), marshalFixture(t, args))
+		args["extra"] = "not part of the input schema"
+		raw, err := rules.Parse(tool, marshalFixture(t, args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := call(t.Context(), raw)
 		if err != nil {
 			t.Fatal(err)
 		}

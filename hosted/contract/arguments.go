@@ -38,6 +38,7 @@ type Arguments struct {
 	MinItems     int          `json:"minItems"`
 	MaxItems     *int         `json:"maxItems"`
 	match        *regexp.Regexp
+	fallback     wireMember
 }
 
 type properties struct {
@@ -99,7 +100,15 @@ func (a *Arguments) prepare() error {
 		}
 		a.match = p
 	}
-	for _, rule := range a.Properties.fields {
+	for name, rule := range a.Properties.fields {
+		if rule.Default != nil {
+			raw, err := json.Marshal(rule.Default)
+			if err != nil {
+				return err
+			}
+			key, _ := json.Marshal(name)
+			rule.fallback = wireMember{key: key, value: raw}
+		}
 		if err := rule.prepare(); err != nil {
 			return err
 		}
@@ -116,8 +125,9 @@ func (a *Arguments) prepare() error {
 }
 
 type validation struct {
-	issues  []string
-	changed bool
+	issues   []string
+	scanned  bool
+	overflow bool
 }
 
 func (v *validation) issue(path, message string) {
@@ -127,158 +137,281 @@ func (v *validation) issue(path, message string) {
 	v.issues = append(v.issues, message)
 }
 
+// Only the outermost walk checks ranges. It visits every number, including
+// those in values that the schema will strip or otherwise leave alone.
+func (v *validation) reader(raw json.RawMessage) wireReader {
+	r := wireReader{raw: raw}
+	if !v.scanned {
+		v.scanned = true
+		r.overflow = &v.overflow
+	}
+	return r
+}
+
 func (a *Arguments) Parse(name string, raw json.RawMessage) (json.RawMessage, error) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
-	var obj any
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, fmt.Errorf("MCP error -32602: Input validation error: Invalid arguments for tool %s: Invalid input", name)
-	}
 	var v validation
-	a.check(&v, "", obj, true)
-	if len(v.issues) > 0 {
-		return nil, fmt.Errorf("MCP error -32602: Input validation error: Invalid arguments for tool %s: %s", name, strings.Join(v.issues, "\n"))
+	const invalid = "MCP error -32602: Input validation error: Invalid arguments for tool %s: %s"
+	if !json.Valid(raw) {
+		return nil, fmt.Errorf(invalid, name, "Invalid input")
 	}
-	if v.changed {
-		return json.Marshal(obj)
+	value := bytes.Trim(raw, " \t\r\n")
+	normalized := a.check(&v, "", value)
+	if !v.scanned && !v.overflow {
+		r := v.reader(value)
+		r.value()
+	}
+	if v.overflow {
+		return nil, fmt.Errorf(invalid, name, "Invalid input")
+	}
+	if len(v.issues) > 0 {
+		return nil, fmt.Errorf(invalid, name, strings.Join(v.issues, "\n"))
+	}
+	if normalized != nil {
+		return normalized, nil
 	}
 	return raw, nil
 }
-func typeOf(value any) string {
-	switch value.(type) {
-	case string:
+
+func wireType(value json.RawMessage) string {
+	if len(value) == 0 {
+		return "undefined"
+	}
+	switch value[0] {
+	case '"':
 		return "string"
-	case float64:
-		return "number"
-	case bool:
+	case 't', 'f':
 		return "boolean"
-	case []any:
+	case '[':
 		return "array"
-	case map[string]any:
+	case '{':
 		return "object"
-	default:
+	case 'n':
 		return "null"
+	default:
+		return "number"
 	}
 }
+
 func (a *Arguments) kind() string {
 	if a.Type == "integer" {
 		return "number"
 	}
 	return a.Type
 }
+
 func field(parent, key string) string {
 	if parent == "" {
 		return key
 	}
 	return parent + "." + key
 }
-func (a *Arguments) check(v *validation, path string, value any, present bool) {
-	got := typeOf(value)
-	if !present {
-		got = "undefined"
-	}
+
+// A nil result leaves the caller's value unchanged.
+func (a *Arguments) check(v *validation, path string, raw json.RawMessage) json.RawMessage {
+	got := wireType(raw)
 	if len(a.Alternatives) > 0 {
 		for _, opt := range a.Alternatives {
-			if opt.kind() == got && (opt.Const == nil || value == *opt.Const) {
-				opt.check(v, path, value, true)
-				return
+			if opt.kind() == got && (opt.Const == nil || got == "string" && wireString(raw) == *opt.Const) {
+				return opt.check(v, path, raw)
 			}
 		}
 		v.issue(path, "Invalid input")
-		return
+		return nil
 	}
 	if a.Type == "" {
-		return
+		return nil
 	}
 	if len(a.Enum) > 0 {
-		str, ok := value.(string)
-		if !ok || !slices.Contains(a.Enum, str) {
+		if got != "string" || !slices.Contains(a.Enum, wireString(raw)) {
 			v.issue(path, `Invalid option: expected one of "`+strings.Join(a.Enum, `"|"`)+`"`)
 		}
-		return
+		return nil
 	}
 	if got != a.kind() {
 		v.issue(path, "Invalid input: expected "+a.kind()+", received "+got)
-		// Zod applies a string length check to an array with a length, too.
-		// The two diagnostics are part of the same input refusal.
-		if xs, ok := value.([]any); ok && a.Type == "string" {
-			checkSize(v, path, "array", "items", len(xs), a.MinLength, a.MaxLength)
+		// Zod also applies string length limits to an array in this position.
+		if got == "array" && a.Type == "string" && (a.MinLength > 0 || a.MaxLength != nil) {
+			v.array(path, raw, nil, a.MinLength, a.MaxLength)
 		}
-		return
+		return nil
 	}
-	switch x := value.(type) {
-	case map[string]any:
-		for _, name := range a.Properties.order {
-			child := a.Properties.fields[name]
-			item, ok := x[name]
-			if !ok && child.Default != nil {
-				x[name] = child.Default
-				v.changed = true
-				continue
-			}
-			if !ok && !slices.Contains(a.Required, name) {
-				continue
-			}
-			child.check(v, field(path, name), item, ok)
+	switch got {
+	case "object":
+		return a.checkObject(v, path, raw)
+	case "array":
+		return v.array(path, raw, a.Items, a.MinItems, a.MaxItems)
+	case "string":
+		a.checkString(v, path, raw)
+	case "number":
+		return a.checkNumber(v, path, raw)
+	}
+	return nil
+}
+
+func (a *Arguments) checkObject(v *validation, path string, raw json.RawMessage) json.RawMessage {
+	if len(a.Properties.order) == 0 && a.Additional != nil && a.Additional.Type == "" && len(a.Additional.Alternatives) == 0 {
+		return nil
+	}
+	values := make(map[string]wireMember)
+	changed := false
+	r := v.reader(raw)
+	r.pos++
+	for r.next() != '}' {
+		key := r.quoted()
+		name := wireString(key)
+		r.next() // colon
+		r.pos++
+		value := r.value()
+		if a.Additional == nil && a.Properties.fields[name] == nil {
+			changed = true
+		} else {
+			_, duplicate := values[name]
+			changed = changed || duplicate
+			values[name] = wireMember{key: key, value: value}
 		}
-		for name, item := range x {
+		if r.next() == ',' {
+			r.pos++
+		}
+	}
+	for _, name := range a.Properties.order {
+		child := a.Properties.fields[name]
+		item, ok := values[name]
+		if !ok && child.fallback.value != nil {
+			values[name] = child.fallback
+			changed = true
+			continue
+		}
+		if !ok && !slices.Contains(a.Required, name) {
+			continue
+		}
+		if replacement := child.check(v, field(path, name), item.value); replacement != nil {
+			values[name] = wireMember{key: item.key, value: replacement}
+			changed = true
+		}
+	}
+	if a.Additional != nil {
+		for name, item := range values {
 			if a.Properties.fields[name] != nil {
 				continue
 			}
-			if a.Additional == nil {
-				delete(x, name)
-				v.changed = true
-			} else {
-				a.Additional.check(v, field(path, name), item, true)
+			if replacement := a.Additional.check(v, field(path, name), item.value); replacement != nil {
+				values[name] = wireMember{key: item.key, value: replacement}
+				changed = true
 			}
-		}
-	case []any:
-		if a.Items != nil {
-			for i, elem := range x {
-				a.Items.check(v, path+"["+strconv.Itoa(i)+"]", elem, true)
-			}
-		}
-		checkSize(v, path, "array", "items", len(x), a.MinItems, a.MaxItems)
-	case string:
-		if a.MinLength > 0 || a.MaxLength != nil {
-			n := 0
-			for _, r := range x {
-				n += utf16.RuneLen(r)
-			}
-			checkSize(v, path, "string", "characters", n, a.MinLength, a.MaxLength)
-		}
-		if a.match != nil && !a.match.MatchString(x) {
-			v.issue(path, a.patternMessage(path))
-		}
-	case float64:
-		const safe = 1<<53 - 1
-		if a.Type == "integer" {
-			if math.Trunc(x) != x {
-				v.issue(path, "Invalid input: expected int, received number")
-				return
-			}
-			if x > safe {
-				v.issue(path, "Too big: expected int to be <9007199254740991")
-			}
-			if x < -safe {
-				v.issue(path, "Too small: expected int to be >-9007199254740991")
-			}
-			// A wire value such as 1.0 or 1e1 is an integer in JavaScript.
-			v.changed = true
-		}
-		number := func(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
-		if a.Minimum != nil && x < *a.Minimum && *a.Minimum != -safe {
-			v.issue(path, "Too small: expected number to be >="+number(*a.Minimum))
-		}
-		if a.ExclusiveMin != nil && x <= *a.ExclusiveMin {
-			v.issue(path, "Too small: expected number to be >"+number(*a.ExclusiveMin))
-		}
-		if a.Maximum != nil && x > *a.Maximum && *a.Maximum != safe {
-			v.issue(path, "Too big: expected number to be <="+number(*a.Maximum))
 		}
 	}
+	if !changed || len(v.issues) != 0 || v.overflow {
+		return nil
+	}
+	names := make([]string, 0, len(values))
+	size := 2 + max(0, len(values)-1)
+	for name, item := range values {
+		names = append(names, name)
+		size += len(item.key) + 1 + len(item.value)
+	}
+	slices.Sort(names)
+	out := append(make(json.RawMessage, 0, size), '{')
+	for i, name := range names {
+		if i != 0 {
+			out = append(out, ',')
+		}
+		item := values[name]
+		out = append(out, item.key...)
+		out = append(out, ':')
+		out = append(out, item.value...)
+	}
+	return append(out, '}')
 }
+
+func (v *validation) array(path string, raw json.RawMessage, items *Arguments, min int, max *int) json.RawMessage {
+	r := v.reader(raw)
+	r.pos++
+	var out json.RawMessage
+	end, count := 0, 0
+	for r.next() != ']' {
+		start := r.pos
+		item := r.value()
+		if items != nil {
+			if replacement := items.check(v, path+"["+strconv.Itoa(count)+"]", item); replacement != nil {
+				if out == nil {
+					out = make(json.RawMessage, 0, len(raw))
+				}
+				out = append(out, raw[end:start]...)
+				out = append(out, replacement...)
+				end = r.pos
+			}
+		}
+		if r.next() == ',' {
+			r.pos++
+		}
+		count++
+	}
+	checkSize(v, path, "array", "items", count, min, max)
+	if out == nil {
+		return nil
+	}
+	return append(out, raw[end:]...)
+}
+
+func (a *Arguments) checkString(v *validation, path string, raw json.RawMessage) {
+	if a.MinLength <= 1 && a.MaxLength == nil && a.match == nil {
+		if len(raw) == 2 {
+			checkSize(v, path, "string", "characters", 0, a.MinLength, nil)
+		}
+		return
+	}
+	x := wireString(raw)
+	if a.MinLength > 0 || a.MaxLength != nil {
+		n := 0
+		for _, r := range x {
+			n += utf16.RuneLen(r)
+		}
+		checkSize(v, path, "string", "characters", n, a.MinLength, a.MaxLength)
+	}
+	if a.match != nil && !a.match.MatchString(x) {
+		v.issue(path, a.patternMessage(path))
+	}
+}
+
+func (a *Arguments) checkNumber(v *validation, path string, raw json.RawMessage) json.RawMessage {
+	x, err := strconv.ParseFloat(string(raw), 64)
+	if err != nil {
+		v.overflow = true
+		return nil
+	}
+	const safe = 1<<53 - 1
+	if a.Type == "integer" {
+		if math.Trunc(x) != x {
+			v.issue(path, "Invalid input: expected int, received number")
+			return nil
+		}
+		if x > safe {
+			v.issue(path, "Too big: expected int to be <9007199254740991")
+		}
+		if x < -safe {
+			v.issue(path, "Too small: expected int to be >-9007199254740991")
+		}
+	}
+	number := func(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
+	if a.Minimum != nil && x < *a.Minimum && *a.Minimum != -safe {
+		v.issue(path, "Too small: expected number to be >="+number(*a.Minimum))
+	}
+	if a.ExclusiveMin != nil && x <= *a.ExclusiveMin {
+		v.issue(path, "Too small: expected number to be >"+number(*a.ExclusiveMin))
+	}
+	if a.Maximum != nil && x > *a.Maximum && *a.Maximum != safe {
+		v.issue(path, "Too big: expected number to be <="+number(*a.Maximum))
+	}
+	// JS treats 1.0 and 1e0 as integers. Go's typed int decoders do not.
+	if a.Type == "integer" && len(v.issues) == 0 && bytes.ContainsAny(raw, ".eE") {
+		return strconv.AppendFloat(nil, x, 'f', 0, 64)
+	}
+	return nil
+}
+
 func checkSize(v *validation, path, kind, unit string, n, min int, max *int) {
 	if n < min {
 		v.issue(path, fmt.Sprintf("Too small: expected %s to have >=%d %s", kind, min, unit))
