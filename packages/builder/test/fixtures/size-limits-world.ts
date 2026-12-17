@@ -2,7 +2,7 @@
 //
 // The world of input-size-limits.test.ts: the 87 tools of registerVectorTools behind an MCP client in the same process, a node that
 // answers at once (no network, no wait), the texts that a caller can send, and the walk over the input schema of each tool that finds
-// every string input. The schema snapshot (test/smoke/tool-schemas.snapshot.json) is the list of tools and inputs.
+// every string input. The shared snapshot (hosted/contract/tool-schemas.snapshot.json) is the list of tools and inputs.
 import './size-limits-env.ts'; // first: it sets the environment before the modules of the builder are loaded
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -28,7 +28,7 @@ export interface Schema {
 }
 export interface ToolSpec { description: string; inputSchema: Schema }
 
-export const SNAPSHOT: Record<string, ToolSpec> = JSON.parse(readFileSync(resolve(import.meta.dirname!, '../smoke/tool-schemas.snapshot.json'), 'utf8'));
+export const SNAPSHOT: Record<string, ToolSpec> = JSON.parse(readFileSync(resolve(import.meta.dirname!, '../../../../hosted/contract/tool-schemas.snapshot.json'), 'utf8'));
 
 // ─── The texts ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 

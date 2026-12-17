@@ -1,6 +1,7 @@
 import { describe, test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { RateLimiter, limiterFor, resetLimiters, MAX_TRACKED_IDENTITIES } from '../src/vector/rate-limiter.ts';
+import { HttpRateFeedback, httpRateContext } from '../src/http-rate-feedback.ts';
 
 beforeEach(() => resetLimiters());
 
@@ -103,17 +104,27 @@ describe('limiterFor — unusual identity strings', () => {
 // exercises the real, unmodified sliding-window comparison
 // (`now - t < this.windowMs`) at its exact edge.
 describe('RateLimiter — genuine sliding-window expiry', () => {
-  test('a bucket exhausted at time T is still refused one ms before the window elapses, and allowed the instant it does', (t) => {
-    t.mock.timers.enable({ apis: ['Date'] });
-    const l = new RateLimiter(1);
-    assert.equal(l.check().allowed, true, 'first call consumes the only slot');
-    assert.equal(l.check().allowed, false, 'second call refused within the same window');
+  test('feedback shows the first expiry, and refusal does not move it', (t) => {
+    const start = 1_700_000_000_123;
+    t.mock.timers.enable({ apis: ['Date'], now: start });
+    const limiter = new RateLimiter(2);
+    const feedback = new HttpRateFeedback();
+    const check = () => httpRateContext.run({ feedback, admission: { id: 1, finish: feedback.track() } }, () => limiter.check());
 
-    t.mock.timers.tick(59_999);
-    assert.equal(l.check().allowed, false, '59.999s later: window has not yet elapsed');
+    assert.equal(check().allowed, true);
+    t.mock.timers.tick(500);
+    assert.equal(check().allowed, true);
+    assert.equal(feedback.snapshot?.remaining, 0);
+    assert.equal(feedback.snapshot?.resetAtMs, start + 60_000);
 
-    t.mock.timers.tick(2); // now 60.001s after the original call
-    assert.equal(l.check().allowed, true, '60.001s later: window elapsed, budget renewed');
+    t.mock.timers.tick(59_499);
+    assert.deepEqual(check(), { allowed: false, retryAfterMs: 1 });
+    assert.equal(feedback.snapshot?.resetAtMs, start + 60_000);
+
+    t.mock.timers.tick(1);
+    assert.equal(check().allowed, true, 'only the first slot becomes available');
+    assert.equal(feedback.snapshot?.remaining, 0);
+    assert.equal(feedback.snapshot?.resetAtMs, start + 60_500);
   });
 });
 

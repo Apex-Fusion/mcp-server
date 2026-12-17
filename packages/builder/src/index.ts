@@ -3,6 +3,9 @@ import { fileURLToPath } from 'url';
 import { dirname, resolve } from 'path';
 import { existsSync } from 'fs';
 import { createServer } from 'http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Readable, pipeline } from 'node:stream';
+import type { ReadableStream } from 'node:stream/web';
 import { randomUUID } from 'node:crypto';
 
 // Get directory name for ES module
@@ -25,7 +28,9 @@ if (existsSync(envPath)) {
 }
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { CancelledNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { RequestId } from "@modelcontextprotocol/sdk/types.js";
 import { registerVectorTools } from "./vector/index.js";
 import { loadAuthConfig, resolveIdentity, clientIpOf } from "./auth.js";
 import { intEnv } from "./env.js";
@@ -36,6 +41,8 @@ import { describeJurySources, serverJurySources } from "./vector/jury-deployment
 import { setDecoderStop, watchStackPointer } from "./vector/decoder-health.js";
 import { stopServer } from "./stop-server.js";
 import { takeBody } from "./read-body.js";
+import { HttpRateFeedback, httpRateContext } from "./http-rate-feedback.js";
+import type { RateSnapshot } from "./http-rate-feedback.js";
 // Single source of truth for the advertised server version. tsup/esbuild
 // resolves this named JSON import at build time and inlines only the field,
 // so the built artifact has no runtime dependency on package.json's location.
@@ -64,7 +71,7 @@ if (authConfig.enabled) {
 }
 
 const PORT = parseInt(process.env.PORT || '3000');
-const streamableTransports = new Map<string, StreamableHTTPServerTransport>();
+const streamableTransports = new Map<string, RateAwareTransport>();
 const streamableIdentities = new Map<string, string>();
 // Last activity per /mcp session, bumped on every request that resolves to a
 // session (initialize, and every subsequent handleRequest). /mcp has no
@@ -183,6 +190,126 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Expose-Headers': 'mcp-session-id',
 };
 
+class RateAwareTransport extends WebStandardStreamableHTTPServerTransport {
+  private readonly pendingRates = new Map<RequestId, () => void>();
+
+  trackAdmissions(): void {
+    const dispatch = this.onmessage!;
+    this.onmessage = (message, extra) => {
+      if ('method' in message) {
+        if (message.method === 'tools/call' && 'id' in message) {
+          const scope = httpRateContext.getStore();
+          if (scope) {
+            const complete = scope.feedback.track();
+            const id = message.id;
+            const finish = (snapshot?: RateSnapshot) => {
+              if (this.pendingRates.get(id) === finish) this.pendingRates.delete(id);
+              complete(snapshot);
+            };
+            this.pendingRates.set(id, finish);
+            try {
+              httpRateContext.run({ feedback: scope.feedback, admission: { id, finish } }, () => dispatch(message, extra));
+            } catch (error) {
+              finish();
+              throw error;
+            }
+            return;
+          }
+        } else if (message.method === 'notifications/cancelled' && !('id' in message)) {
+          const cancelled = CancelledNotificationSchema.safeParse(message);
+          if (cancelled.success && cancelled.data.params.requestId !== undefined) {
+            this.pendingRates.get(cancelled.data.params.requestId)?.();
+          }
+        }
+      }
+      dispatch(message, extra);
+    };
+  }
+
+  override send(...args: Parameters<WebStandardStreamableHTTPServerTransport['send']>): Promise<void> {
+    const [message] = args;
+    const admission = httpRateContext.getStore()?.admission;
+    // SDK validation can return a result or an error without entering the tool.
+    if (admission && 'id' in message && !('method' in message) && message.id === admission.id) admission.finish();
+    return super.send(...args);
+  }
+
+  override close(): Promise<void> {
+    for (const finish of this.pendingRates.values()) finish();
+    return super.close();
+  }
+}
+
+function makeWebRequest(req: IncomingMessage): Request {
+  const target = req.url!;
+  const headers: [string, string][] = [];
+  for (let i = 0; i < req.rawHeaders.length; i += 2) headers.push([req.rawHeaders[i], req.rawHeaders[i + 1]]);
+  // Only takeBody reads the Node stream. An absent parsed body remains absent
+  // so the SDK reports its usual parse error for empty or invalid JSON.
+  const url = target.startsWith('/') ? `http://${req.headers.host ?? ''}${target}` : target;
+  if (target.startsWith('/') && !req.headers.host) throw new TypeError('Missing host header');
+  // Fetch forbids TRACE. PATCH takes the same SDK unsupported-method path.
+  return new Request(url, { method: req.method === 'TRACE' ? 'PATCH' : req.method, headers });
+}
+
+function applyRateFeedback(res: ServerResponse, feedback: HttpRateFeedback): void {
+  const rate = feedback.snapshot;
+  if (!rate) return;
+  res.setHeader('X-RateLimit-Limit', rate.limit);
+  res.setHeader('X-RateLimit-Remaining', rate.remaining);
+  res.setHeader('X-RateLimit-Reset', Math.ceil(rate.resetAtMs / 1000));
+  if (feedback.retryAfterMs !== undefined) {
+    res.setHeader('Retry-After', Math.ceil(feedback.retryAfterMs / 1000));
+  }
+  res.setHeader('Access-Control-Expose-Headers',
+    'mcp-session-id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After');
+}
+
+async function handleMcpHttp(
+  transport: RateAwareTransport, req: IncomingMessage, res: ServerResponse, parsedBody: unknown,
+): Promise<void> {
+  let request: Request;
+  try {
+    request = makeWebRequest(req);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    res.writeHead(400).end();
+    return;
+  }
+  const feedback = req.method === 'POST' ? new HttpRateFeedback() : undefined;
+  const response = feedback
+    ? await httpRateContext.run({ feedback }, () => transport.handleRequest(request, { parsedBody }))
+    : await transport.handleRequest(request);
+
+  // The SDK starts tool validation asynchronously and returns an SSE stream
+  // before the first rate check. Wait for admission, not tool completion,
+  // before sending headers. Let the SDK keep control of the SSE body.
+  if (feedback && response.status === 200 && !res.destroyed) {
+    const ready = feedback.ready();
+    if (ready) {
+      const release = () => feedback.release();
+      res.once('close', release);
+      await ready;
+      res.off('close', release);
+    }
+  }
+  if (res.destroyed) {
+    await response.body?.cancel();
+    return;
+  }
+
+  if (feedback) applyRateFeedback(res, feedback);
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  if (!response.body) {
+    res.end();
+    return;
+  }
+  res.flushHeaders();
+  pipeline(Readable.fromWeb(response.body as ReadableStream<Uint8Array>), res, (error) => {
+    if (error && error.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('MCP response stream:', error);
+  });
+}
+
 const httpServer = createServer(async (req, res) => {
   const url = new URL(req.url!, `http://localhost:${PORT}`);
   for (const [name, value] of Object.entries(CORS_HEADERS)) res.setHeader(name, value);
@@ -230,7 +357,7 @@ const httpServer = createServer(async (req, res) => {
       streamableLastSeen.set(sessionId, Date.now());
       const body = await takeBody(req, res);
       if (body === undefined) return;
-      await transport.handleRequest(req, res, body.json);
+      await handleMcpHttp(transport, req, res, body.json);
       return;
     }
     if (req.method !== 'POST') {
@@ -264,7 +391,7 @@ const httpServer = createServer(async (req, res) => {
     // No session header on a POST: treat as an initialization request. The SDK
     // enforces the rest (a non-initialize body without a session is rejected by
     // the transport itself; the unstored transport is then garbage).
-    const transport = new StreamableHTTPServerTransport({
+    const transport = new RateAwareTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (sid) => {
         streamableTransports.set(sid, transport);
@@ -299,7 +426,8 @@ const httpServer = createServer(async (req, res) => {
     };
     const session = createMcpServer(auth.identity);
     await session.connect(transport);
-    await transport.handleRequest(req, res, body.json);
+    transport.trackAdmissions();
+    await handleMcpHttp(transport, req, res, body.json);
   } else {
     res.writeHead(404);
     res.end('Not found');

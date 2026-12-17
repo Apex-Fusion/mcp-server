@@ -154,7 +154,7 @@ const EXPECTED_TOOLS = [
  * — a silently edited or dropped sentence there is a real regression this
  * fixture should catch too, not just a JSON Schema shape change.
  */
-const SNAPSHOT_PATH = resolve(import.meta.dirname!, 'tool-schemas.snapshot.json');
+const SNAPSHOT_PATH = resolve(import.meta.dirname!, '../../../../hosted/contract/tool-schemas.snapshot.json');
 const schemaSnapshot: Record<string, { description?: string; inputSchema: unknown }> =
   JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf-8'));
 
@@ -206,7 +206,7 @@ describe('tool schema snapshot', () => {
     assert.deepStrictEqual(
       snapshotNames,
       actualNames,
-      'test/smoke/tool-schemas.snapshot.json keys do not match the live tool set.\n' +
+      'hosted/contract/tool-schemas.snapshot.json keys do not match the live tool set.\n' +
         `  live tools missing from snapshot: ${missingFromSnapshot.length ? JSON.stringify(missingFromSnapshot) : '(none)'}\n` +
         `  snapshot entries with no live tool: ${staleInSnapshot.length ? JSON.stringify(staleInSnapshot) : '(none)'}\n` +
         'Regenerate the snapshot from a live built server (packages/builder/scripts/regen-tool-schemas.mjs) if this drift is intentional.'
@@ -230,12 +230,12 @@ describe('tool schema snapshot', () => {
       // not just show up as an opaque diff.
       assert.ok(
         'description' in (schemaSnapshot[toolName] as any),
-        `Snapshot entry for "${toolName}" has no "description" key in test/smoke/tool-schemas.snapshot.json.`
+        `Snapshot entry for "${toolName}" has no "description" key in hosted/contract/tool-schemas.snapshot.json.`
       );
       assert.deepStrictEqual(
         { description: live.description, inputSchema: live.inputSchema },
         schemaSnapshot[toolName],
-        `description/inputSchema for "${toolName}" differs from the checked-in snapshot in test/smoke/tool-schemas.snapshot.json.\n` +
+        `description/inputSchema for "${toolName}" differs from the checked-in snapshot in hosted/contract/tool-schemas.snapshot.json.\n` +
           'If this is a deliberate schema or copy change (e.g. PRs 6-8 restructuring tool families), regenerate the snapshot ' +
           'from a live built server (packages/builder/scripts/regen-tool-schemas.mjs). If not, this is the exact class of silent ' +
           'wire-format/copy regression this test exists to catch.'

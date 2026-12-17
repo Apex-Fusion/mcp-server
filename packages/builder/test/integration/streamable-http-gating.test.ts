@@ -54,12 +54,17 @@ const TOKEN_BOB = 'tok-bob-shttp-9a06d4c7';
 const AUTH_ENV = { MCP_AUTH_TOKENS: `alice:${TOKEN_ALICE},bob:${TOKEN_BOB}` };
 
 const RATE_LIMIT_PATTERN = /^Rate limit exceeded\. Retry after \d+ms\.$/;
+const RATE_HEADERS = ['x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'retry-after'];
+
+function assertNoRateFeedback(headers: IncomingHttpHeaders): void {
+  for (const name of RATE_HEADERS) assert.equal(headers[name], undefined, `${name} must be absent without a rate check`);
+}
 
 // The full tool set, counted from the checked-in schema snapshot rather than hardcoded: the snapshot is
 // regenerated whenever tools change and the smoke suite pins it to the live tool set, so adding a tool
 // never needs a hand-edit here.
 const EXPECTED_TOOL_COUNT = Object.keys(
-  JSON.parse(readFileSync(resolve(import.meta.dirname!, '../smoke/tool-schemas.snapshot.json'), 'utf-8')),
+  JSON.parse(readFileSync(resolve(import.meta.dirname!, '../../../../hosted/contract/tool-schemas.snapshot.json'), 'utf-8')),
 ).length;
 
 interface RawResponse {
@@ -287,6 +292,7 @@ describe('streamable HTTP gating - MCP_AUTH_TOKENS set', () => {
     }));
     assert.equal(opened.status, 200);
     assert.ok(opened.headers['content-type']?.includes('text/event-stream'));
+    assertNoRateFeedback(opened.headers);
     opened.destroy();
 
     const noSession = record(await getMcpStream(ctx.port, { Authorization: `Bearer ${TOKEN_ALICE}`, Accept: 'text/event-stream' }));
@@ -401,41 +407,72 @@ describe('streamable HTTP gating - per-IP separation for anonymous callers', () 
       'sanity: the leftmost (forgeable) XFF entry must be identical across both probe groups',
     );
 
-    // A "probe" is a fresh session (own initialize) plus one tool call under
-    // the given X-Forwarded-For - a session's identity is fixed at
-    // initialize time, so the follow-up call must repeat the same header or
-    // it would 403 as a cross-identity request instead of ever reaching the
-    // rate limiter (see the bonus assertion at the end of this test).
-    async function probe(xff: string): Promise<{ sessionId: string; text: string }> {
+    async function openSession(xff: string): Promise<string> {
       const init = await postMcp(ctx.port, { 'X-Forwarded-For': xff }, initializeRequest());
-      assert.equal(init.status, 200, `probe initialize under X-Forwarded-For "${xff}" must succeed`);
-      const sessionId = init.headers['mcp-session-id'] as string | undefined;
-      assert.ok(sessionId, 'expected an mcp-session-id response header on the initialize response');
+      assert.equal(init.status, 200, `initialize under X-Forwarded-For "${xff}" must succeed`);
+      assertNoRateFeedback(init.headers);
+      const sessionId = init.headers['mcp-session-id'];
+      assert.ok(typeof sessionId === 'string', 'initialize must return a session id');
+      return sessionId;
+    }
 
-      const call = await postMcp(ctx.port, { 'X-Forwarded-For': xff, 'mcp-session-id': sessionId! }, toolsCallRequest());
-      assert.equal(call.status, 200, `probe tool call under X-Forwarded-For "${xff}" must reach the tool handler`);
+    function probeHeaders(xff: string, sessionId: string): Record<string, string> {
+      return { 'X-Forwarded-For': xff, 'mcp-session-id': sessionId, Origin: 'https://example.test' };
+    }
+
+    async function probe(xff: string, sessionId: string): Promise<{ headers: IncomingHttpHeaders; text: string }> {
+      const call = await postMcp(ctx.port, probeHeaders(xff, sessionId), toolsCallRequest());
+      assert.equal(call.status, 200, 'admission or refusal must preserve the HTTP status');
+      assert.match(call.headers['content-type'] ?? '', /^text\/event-stream\b/);
+      assert.equal(call.headers['access-control-allow-origin'], '*');
+      const exposed = call.headers['access-control-expose-headers']?.toLowerCase().split(/,\s*/);
+      for (const name of ['mcp-session-id', ...RATE_HEADERS]) assert.ok(exposed?.includes(name), `${name} must be exposed to browsers`);
+      assert.equal(call.headers['x-ratelimit-limit'], '3');
       const payload = extractJsonRpc(call.headers, call.body);
+      assert.notEqual(payload.result.isError, true, 'the handler must still return normal MCP text');
       const content = payload.result.content as Array<{ type: string; text?: string }>;
-      return { sessionId: sessionId!, text: content?.[0]?.text ?? '' };
+      return { headers: call.headers, text: content[0].text! };
     }
 
-    // Three probes under 203.0.113.50 consume the whole budget (VECTOR_RATE_LIMIT_PER_MINUTE=3).
-    // Each probe opens its OWN session - proven separately below - but all three
-    // share one rate-limit bucket because limiterFor() keys on identity
-    // (anon:203.0.113.50), not on session id.
-    for (let i = 1; i <= 3; i++) {
-      const { text } = await probe(XFF_BUDGET_IP);
-      assert.ok(!RATE_LIMIT_PATTERN.test(text), `probe ${i} under 203.0.113.50 must not be rate-limited yet, got: ${text}`);
-    }
+    // Overlap requests on one session and a second session of the same IP.
+    // There is one bucket, but each HTTP response must report its own check.
+    const [firstSession, secondSession, otherSession] = await Promise.all([
+      openSession(XFF_BUDGET_IP), openSession(XFF_BUDGET_IP), openSession(XFF_OTHER_IP),
+    ]);
+    const invalid = toolsCallRequest();
+    const before = Date.now();
+    const [first, second, third, fourth, distinct, badArgs] = await Promise.all([
+      probe(XFF_BUDGET_IP, firstSession),
+      probe(XFF_BUDGET_IP, firstSession),
+      probe(XFF_BUDGET_IP, secondSession),
+      probe(XFF_BUDGET_IP, secondSession),
+      probe(XFF_OTHER_IP, otherSession),
+      postMcp(ctx.port, probeHeaders(XFF_BUDGET_IP, firstSession), {
+        ...invalid, params: { ...invalid.params, arguments: {} },
+      }),
+    ]);
+    const after = Date.now();
+    assert.equal(badArgs.status, 200);
+    assert.equal(extractJsonRpc(badArgs.headers, badArgs.body).result.isError, true);
+    assertNoRateFeedback(badArgs.headers);
 
-    // The 4th probe's tool call is refused - the bucket is exhausted.
-    const fourth = await probe(XFF_BUDGET_IP);
-    assert.match(fourth.text, RATE_LIMIT_PATTERN, 'the 4th probe under 203.0.113.50 must be rate-limited');
+    const budgetCalls = [first, second, third, fourth];
+    const admitted = budgetCalls.filter(({ text }) => !RATE_LIMIT_PATTERN.test(text));
+    assert.deepEqual(admitted.map(({ headers }) => headers['x-ratelimit-remaining']).sort(), ['0', '1', '2']);
+    for (const { headers } of admitted) assert.equal(headers['retry-after'], undefined);
+    const refused = budgetCalls.find(({ text }) => RATE_LIMIT_PATTERN.test(text));
+    assert.ok(refused, 'exactly one call in the exhausted bucket must be refused');
+    assert.equal(refused.headers['x-ratelimit-remaining'], '0');
+    const retryAfterMs = Number(refused.text.match(/\d+/)![0]);
+    assert.ok(retryAfterMs > 0);
+    assert.equal(refused.headers['retry-after'], String(Math.ceil(retryAfterMs / 1000)));
 
-    // A distinct rightmost IP gets its own, unexhausted budget - proving the
-    // buckets are separate despite the identical leftmost entry above.
-    const distinct = await probe(XFF_OTHER_IP);
-    assert.ok(!RATE_LIMIT_PATTERN.test(distinct.text), `a distinct rightmost IP must have its own budget, got: ${distinct.text}`);
+    const reset = Number(refused.headers['x-ratelimit-reset']);
+    assert.ok(reset >= Math.ceil((before + 60_000) / 1000) && reset <= Math.ceil((after + 60_000) / 1000));
+    for (const { headers } of budgetCalls) assert.equal(headers['x-ratelimit-reset'], String(reset));
+    assert.doesNotMatch(distinct.text, RATE_LIMIT_PATTERN);
+    assert.equal(distinct.headers['x-ratelimit-remaining'], '2', 'a distinct rightmost IP must have its own budget');
+    assert.equal(distinct.headers['retry-after'], undefined);
 
     // Bonus invariant proof (per the task brief): the 198.51.100.7 probe's own
     // session id, presented with its own consistent XFF, is still accepted.
@@ -445,17 +482,19 @@ describe('streamable HTTP gating - per-IP separation for anonymous callers', () 
     // silently fall through to the exhausted bucket, or to any bucket at all.
     const ownIdentity = await postMcp(
       ctx.port,
-      { 'X-Forwarded-For': XFF_OTHER_IP, 'mcp-session-id': distinct.sessionId },
+      { 'X-Forwarded-For': XFF_OTHER_IP, 'mcp-session-id': otherSession },
       toolsListRequest(),
     );
     assert.equal(ownIdentity.status, 200, "the OTHER-IP session's own identity, presented consistently, is still accepted");
+    assertNoRateFeedback(ownIdentity.headers);
 
     const crossedIdentity = await postMcp(
       ctx.port,
-      { 'X-Forwarded-For': XFF_BUDGET_IP, 'mcp-session-id': distinct.sessionId },
+      { 'X-Forwarded-For': XFF_BUDGET_IP, 'mcp-session-id': otherSession },
       toolsListRequest(),
     );
     assert.equal(crossedIdentity.status, 403, 'a session opened under one anonymous identity must reject a request whose recomputed identity differs');
+    assertNoRateFeedback(crossedIdentity.headers);
   });
 });
 
