@@ -67,6 +67,11 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+      - name: Check the offline proof and its transaction cases
+        run: |
+          node_modules/.bin/tsc --ignoreConfig --noEmit --target es2022 --module esnext \
+            --moduleResolution bundler --allowImportingTsExtensions --skipLibCheck \
+            --types node --resolveJsonModule --strict hosted/test/*.mts
 
   hosted-go:
     runs-on: self-hosted

@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { CML, SLOT_CONFIG_NETWORK, credentialToAddress, createCostModels } from '@lucid-evolution/lucid';
+import { CML, SLOT_CONFIG_NETWORK, credentialToAddress, type Provider, type UTxO } from '@lucid-evolution/lucid';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SNAPSHOT, baseArguments } from '../../packages/builder/test/fixtures/size-limits-world.ts';
 import { FIXTURE_TOKEN_UNIT, FIXTURE_UTXOS, FOREIGN_ADDRESS } from '../../packages/builder/test/fixtures/fixture-provider.ts';
@@ -20,10 +20,17 @@ import { GOV_ENV, GOV_REF_ENV } from '../../packages/builder/src/vector/gov-depl
 import { identifierFromSeed } from '../../packages/builder/src/vector/identity-chain.ts';
 import { decodeIdentityEscrowDatum } from '../../packages/builder/src/vector/marketplace-datum.ts';
 import { uplcEvaluatingProvider } from '../../packages/builder/test/fixtures/uplc-node.fixture.ts';
-import { signTransaction } from '../../packages/signer/src/sign.ts';
-import { decodeTransaction } from '../../packages/signer/src/decode.ts';
+import { decodeTransaction, type DecodedTx } from '../../packages/signer/src/decode.ts';
+import { deriveProposalTokenName, deriveCritiqueTokenName } from '../../packages/builder/src/vector/gov-codec.ts';
+import { txHashOfUri } from '../../packages/builder/src/vector/jury-document.ts';
 import { evaluate } from '../../packages/signer/src/policy.ts';
-import { identityConfig, listen, params, pp, toNode, withBuilder } from './offline.mts';
+import { identityConfig, listen, params, toNode, withBuilder } from './offline.mts';
+import { verifyBuild, type BuildPolicyProof } from './proof.mts';
+import { govCases } from './gov-cases.mts';
+import { authorityCases } from './authority-cases.mts';
+import { identityCases } from './identity-cases.mts';
+import { marketCases } from './market-cases.mts';
+import { mainnetCases } from './mainnet-cases.mts';
 
 const zero = 1756485600000;
 SLOT_CONFIG_NETWORK.Mainnet = { zeroTime: zero, zeroSlot: 0, slotLength: 1000 };
@@ -33,7 +40,7 @@ const changeAddress = credentialToAddress('Mainnet', { type:'Key', hash:signerHa
 const wallet = FIXTURE_UTXOS.map(u => ({...u, address:changeAddress}));
 const owner = {type:'PrincipalKey' as const, hash:signerHash, organisation:null};
 const now = Date.now();
-const state = [...wallet, ...REF_UTXOS, CONFIG_UTXO, agentRecord(), delegateRecord(), advertUtxo(),
+const state: UTxO[] = [...wallet, ...REF_UTXOS, CONFIG_UTXO, agentRecord(), delegateRecord(), advertUtxo(),
   delegationUtxo(delegation({delegator:owner,notBefore:now-DAY,notAfter:now+30*DAY})),vaultUtxo(liveVault({owner})),
   ...GOV_REF_UTXOS, ...AGENT_RECORDS, paramsUtxo(), CROSS_REFS_UTXO, {...headUtxo(),txHash:'ef'.repeat(32)}];
 assert.equal(new Set(state.map(u=>`${u.txHash}#${u.outputIndex}`)).size,state.length,'ambiguous fixture outputs');
@@ -44,7 +51,9 @@ for (const [key, variable] of Object.entries(GOV_REF_ENV)) {
   env[variable] = `${ref.txHash}#${ref.outputIndex}`;
 }
 const koios = chainFake({live:state,listed:[listedRow()]});
-const phaseTwo = uplcEvaluatingProvider(state,0);
+const network: {slot?: number; koios?: typeof fetch} = {};
+const spentOutputs: UTxO[] = [];
+const phaseTwo: Provider = uplcEvaluatingProvider(state,0);
 const submissions: string[] = [];
 let failSubmit = false;
 const upstream = createServer(async (req,res) => {
@@ -65,14 +74,14 @@ const upstream = createServer(async (req,res) => {
   if (url.pathname.endsWith('/capabilities')) return respond([{capability_id:listedRow().capability_id,supplier_count:1}]);
   if (url.pathname.startsWith('/1.0/identifiers/')) return respond({didResolutionMetadata:{error:'notFound'},didDocument:null,didDocumentMetadata:{}},404);
   if (url.pathname !== '/') {
-    const f = await koios.f(url.href, {body});
+    const f = await (network.koios ?? koios.f)(url.href, {body});
     res.writeHead(f.status,{'content-type':'application/json'});res.end(await f.text());return;
   }
   const {id,method,params:args} = JSON.parse(body);
   let result: unknown;
   switch (method) {
     case 'queryNetwork/startTime': result = new Date(zero).toISOString();break;
-    case 'queryNetwork/tip': result = {slot:Math.floor((now-zero)/1000),id:'ab'.repeat(32)};break;
+    case 'queryNetwork/tip': result = {slot:network.slot ?? Math.floor((now-zero)/1000),id:'ab'.repeat(32)};break;
     case 'queryNetwork/blockHeight': result = 8000000;break;
     case 'queryLedgerState/protocolParameters': result = params;break;
     case 'queryLedgerState/utxo': result = state.filter(u => args.addresses?.includes(u.address) ||
@@ -92,81 +101,116 @@ const upstream = createServer(async (req,res) => {
 // parse the final JSON fence separately. The signer also checks byte identity.
 const contract=JSON.parse(readFileSync(new URL('../contract/behavior.json',import.meta.url),'utf8'));
 assert.equal(contract.version,1);
-const fixtureKeys = new Map([1,2,3].map(n=>{
+const fixtureKeys = new Map(Array.from({length:50},(_,i)=>{
+  const n = i+1;
   const key=CML.PrivateKey.from_normal_bytes(Buffer.alloc(32,n));
   return [key.to_public().hash().to_hex(),key] as const;
 }));
+fixtureKeys.set(signerHash, signer);
+const publicKey = Buffer.from(signer.to_public().to_raw_bytes()).toString('hex');
+const exercised = new Set<string>();
+const policies = new Map<string, BuildPolicyProof>();
 function checkFields(value:Record<string,unknown>,fields:Record<string,string>){
   for(const [name,type] of Object.entries(fields)) {
     assert.equal(Array.isArray(value[name])?'array':typeof value[name],type,name);
   }
 }
 
-function extract(text:string) {
+// A successful transaction removes all spending inputs. Reference inputs and
+// collateral that was not spent remain available to the next step.
+function apply(hex: string) {
+  const spent = stake.spentBy(hex);
+  for (const u of state) if (spent.has(`${u.txHash}#${u.outputIndex}`)) spentOutputs.push(u);
+  const surviving = state.filter(u => !spent.has(`${u.txHash}#${u.outputIndex}`));
+  assert.equal(state.length-surviving.length, spent.size, 'step consumes an unavailable input');
+  const outputs = stake.outputsOf(hex);
+  state.splice(0, state.length, ...surviving, ...outputs);
+  return outputs;
+}
+
+export interface Build {
+  hex: string;
+  decoded: DecodedTx;
+  body: CML.TransactionBody;
+  facts: Record<string, any>;
+  signed: string;
+}
+
+export interface Scenarios {
+  state: UTxO[];
+  readonly wallet: UTxO[];
+  changeAddress: string;
+  signerHash: string;
+  now: number;
+  network: typeof network;
+  build(tool: string, args: Record<string, unknown>, variant?: string): Promise<Build>;
+  apply(hex: string): UTxO[];
+}
+
+async function isolated(s: Scenarios, run: (s: Scenarios) => Promise<void>) {
+  const before = state.slice();
+  const previous = spentOutputs.length;
+  try {
+    await run(s);
+  } finally {
+    state.splice(0, state.length, ...before);
+    spentOutputs.length = previous;
+    delete network.slot;
+    delete network.koios;
+  }
+}
+
+// Preserve structure and primitive types, including nulls, nested fields and
+// all decimal amounts. Hashes of new bodies and wall-clock values can differ.
+function comparableFacts(value: unknown, refs: Map<string,string>, field = ''): unknown {
+  if (Array.isArray(value)) return value.map(item => comparableFacts(item,refs,field));
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key,item]) => [key,comparableFacts(item,refs,key)]));
+  }
+  if (typeof value === 'number' && (Math.abs(value) >= 1e12 || field === 'seconds_left')) return { number:field };
+  if (typeof value === 'string') {
+    if (field === 'fee') return { decimal:field };
+    if (value.startsWith('vector-tx:')) {
+      const hash = txHashOfUri(value)!;
+      if (refs.has(hash)) return 'vector-tx:' + refs.get(hash);
+    }
+    const ref = refs.get(value.slice(0,64));
+    if (ref) return ref + value.slice(64);
+  }
+  return value;
+}
+
+async function extract(tool: string, text: string, address: string, key: string) {
   const hex = /^\n```\n([0-9a-f]+)\n```/.exec(text.split(contract.unsigned.heading)[1]??'')?.[1];
   assert.ok(hex, text.slice(0,650));
-  const facts = JSON.parse(text.slice(text.lastIndexOf('```json\n')+8,text.lastIndexOf('\n```')));
-  checkFields(facts,contract.unsigned.fields);
-  for(const row of facts.required_signers)checkFields(row,contract.unsigned.signer);
-  const decoded = decodeTransaction(hex);
-  assert.equal(decoded.txHashHex,facts.tx_hash);
-  assert.equal(decoded.fee.toString(),facts.fee);
-  const tx = CML.Transaction.from_cbor_hex(hex),body=tx.body();
-  if ('valid_to' in facts) assert.equal(body.ttl(),BigInt(Math.floor((facts.valid_to-zero)/1000)));
-  const keys = new Set<string>([signerHash]);
-  const required = body.required_signers();
-  for(let i=0;required && i<required.len();i++)keys.add(required.get(i).to_hex());
-  assert.deepEqual(new Set(facts.required_signers.map((s:any)=>s.key_hash)),keys);
-  const signed = signTransaction(hex,signer.to_bech32());
-  assert.equal(signed.txHashHex,decoded.txHashHex);
-  return {hex,decoded,body,facts,signed:signed.signedCborHex};
-}
-
-async function verifyScripts(build: ReturnType<typeof extract>) {
-  const tx = CML.Transaction.from_cbor_hex(build.hex);
-  const redeemers = tx.witness_set().redeemers();
-  if (!redeemers) return verifyFee(build,0);
-  const langs = CML.LanguageList.new(); langs.add(CML.Language.PlutusV3);
-  assert.equal(build.body.script_data_hash()!.to_hex(),CML.calc_script_data_hash(redeemers,CML.PlutusDataList.new(),createCostModels(pp.costModels),langs)!.to_hex());
-  const expected = await phaseTwo.evaluateTx(build.hex,state);
-  const budgets = redeemers.to_flat_format();
-  assert.equal(expected.length,budgets.len());
-  for (const run of expected) {
-    const tag = ['spend','mint','publish','withdraw','vote','propose'].indexOf(run.redeemer_tag);
-    const witness = Array.from({length:budgets.len()},(_,i)=>budgets.get(i)).find(r=>r.tag()===tag&&Number(r.index())===run.redeemer_index)!;
-    assert.ok(witness.ex_units().mem()>=BigInt(run.ex_units.mem) && witness.ex_units().steps()>=BigInt(run.ex_units.steps),'declared execution budget');
+  const fence = text.lastIndexOf('```json\n');
+  const legacy = tool === 'deregister_agent';
+  assert.equal(fence < 0, legacy, `unexpected JSON fence on ${tool}`);
+  const facts = legacy ? {} : JSON.parse(text.slice(fence+8,text.lastIndexOf('\n```')));
+  const verified = {...facts};
+  // The legacy registry predates response fences. Escrow Accept and Reclaim
+  // state the fee in Markdown only. Check it against the actual signed body.
+  if (legacy || tool === 'marketplace_accept' || tool === 'marketplace_reclaim') {
+    const tx = decodeTransaction(hex);
+    assert.ok(text.includes(`**Estimated ${legacy ? 'F' : 'f'}ee:** ${(Number(tx.fee)/1e6).toFixed(6)}`));
+    verified.fee = tx.fee.toString();
+    if (legacy) verified.tx_hash = tx.txHashHex;
   }
-  const refs = build.body.reference_inputs()!;
-  let bytes = 0;
-  for(let i=0;i<refs.len();i++){
-    const ref = refs.get(i);
-    const row = state.find(u=>u.txHash===ref.transaction_id().to_hex() && BigInt(u.outputIndex)===ref.index());
-    assert.ok(row,'unresolved reference input');
-    bytes += (row.scriptRef?.script.length??0)/2;
+  if (legacy || tool === 'marketplace_post_advert') {
+    assert.equal(address,changeAddress);
+    verified.required_signers = [{key_hash:signerHash,roles:['wallet']}];
   }
-  return verifyFee(build,bytes);
-}
-
-function verifyFee(build:ReturnType<typeof extract>,bytes:number){
-  let signed=build.signed;
-  for(const {key_hash} of build.facts.required_signers) {
-    if(key_hash===signerHash)continue;
-    const key=fixtureKeys.get(key_hash);
-    assert.ok(key,`unexpected signer: ${key_hash}`);
-    signed=signTransaction(signed,key.to_bech32()).signedCborHex;
-  }
-  const sizes = CML.Transaction.from_cbor_hex(signed);
-  assert.equal(sizes.witness_set().vkeywitnesses()!.len(),build.facts.required_signers.length);
-  assert.equal(sizes.body().to_cbor_hex(),build.body.to_cbor_hex());
-  const linear = CML.LinearFee.new(BigInt(pp.minFeeA),BigInt(pp.minFeeB),BigInt(pp.minFeeRefScriptCostPerByte));
-  const prices = CML.ExUnitPrices.new(CML.Rational.new(577n,10000n),CML.Rational.new(721n,10000000n));
-  const minimum = CML.min_fee(sizes,linear,prices,BigInt(bytes));
-  assert.ok(build.decoded.fee>=minimum,`fee ${build.decoded.fee} below signed minimum ${minimum}`);
-  return {fee:Number(build.decoded.fee),minimum:Number(minimum),size:sizes.to_cbor_bytes().length,refBytes:bytes};
+  checkFields(verified,contract.unsigned.fields);
+  for (const row of verified.required_signers) checkFields(row,contract.unsigned.signer);
+  const reference = policies.get(key);
+  const checked = await verifyBuild(hex, verified, state, address, fixtureKeys, zero, spentOutputs, {key,reference});
+  if (!reference) policies.set(key,checked.policy);
+  return {...checked, facts};
 }
 
 function suite(client:Client) {
   const results = new Map<string,unknown>();
+  const refs = new Map<string,string>();
   async function call(name:string,args:Record<string,unknown>,isError=false) {
     const answer=await client.callTool({name,arguments:args});
     const blocks=answer.content as Array<{type:string,text:string}>;
@@ -178,23 +222,34 @@ function suite(client:Client) {
     const name=`vector_build_${tool}`;
     const text=await call(name,{changeAddress,...args});
     try {
-      const b=extract(text);
-      const cost=await verifyScripts(b);
       const key=`${name}:built${variant}`;
+      assert.ok(!results.has(key),`duplicate build case: ${key}`);
+      const b = await extract(tool,text,String(args.changeAddress ?? changeAddress),key);
+      const {cost} = b;
       if(process.env.VECTOR_COMPARE_COSTS)console.log(JSON.stringify({key,...cost,collateral:String(b.body.total_collateral()??0)}));
-      results.set(key,{heading:text.split('\n')[0],signers:b.facts.required_signers,keys:Object.keys(b.facts).sort(),assets:b.decoded.mintedAssetCount});
+      refs.set(b.decoded.txHashHex,key);
+      if (tool === 'document_publish') assert.equal(txHashOfUri(b.facts.uri),b.decoded.txHashHex);
+      if (tool === 'self_improvement_proposal_lock' || tool === 'self_improvement_critique') {
+        const derive = tool === 'self_improvement_proposal_lock' ? deriveProposalTokenName : deriveCritiqueTokenName;
+        refs.set(derive(b.decoded.txHashHex,b.facts.lock_output_index),key+':token');
+      }
+      results.set(key,{heading:text.split('\n')[0],facts:comparableFacts(b.facts,refs),effects:b.effects});
+      exercised.add(name);
       return b;
     } catch(e){console.error(`Failed ${name}`);throw e;}
   }
-  return {call,build,results};
+  return {call,build,results,apply,state,network,changeAddress,signerHash,now,
+    get wallet() { return state.filter(u => u.address === changeAddress); }};
 }
 
 async function exercise(client:Client,_pid:number,base:string) {
-  const {call,build,results}=suite(client);
+  const s = suite(client);
+  const {call,build,results} = s;
   const inventory = (await client.listTools()).tools;
   assert.equal(inventory.length,87);
   assert.deepEqual(Object.fromEntries(inventory.map(({name,description,inputSchema})=>[name,{description,inputSchema}])),SNAPSHOT);
   assert.equal((await fetch(base+'/metrics')).status,404);
+  assert.equal((await fetch(base+'/readyz')).status,404);
   // Invalid inputs must stop before an external call or a quota charge.
   for(const [name,{inputSchema}] of Object.entries(SNAPSHOT)) {
     const keys=Object.keys(inputSchema.properties??{});
@@ -234,6 +289,8 @@ async function exercise(client:Client,_pid:number,base:string) {
   assert.match(dry,/^# Dry Run Result\n\nValid: Yes/);
   assert.ok(dry.includes(`(${decoded.fee} lovelace)`));
   await build('send_apex',{recipientAddress:FOREIGN_ADDRESS,amount:2.05});
+  const tiny = await build('send_apex',{recipientAddress:FOREIGN_ADDRESS,amount:0.85},':minimum');
+  assert.equal(tiny.decoded.outputs[0].lovelace,850000n);
   await build('send_tokens',{recipientAddress:FOREIGN_ADDRESS,amount:'17',policyId:FIXTURE_TOKEN_UNIT.slice(0,56),assetName:'TestToken'});
   await build('deploy_contract',{scriptType:'PlutusV2',scriptCbor:'49480100002221200101'});
   await build('interact_contract',{action:'lock',scriptType:'PlutusV2',scriptCbor:'49480100002221200101',datum:'d87980'});
@@ -256,10 +313,20 @@ async function exercise(client:Client,_pid:number,base:string) {
   await build('identity_update',{did:AGENT_DID,name:'Updated'});
   const consent=await build('identity_update',{did:AGENT_DID,add_parties:[{role:'Responsible',signer:'module1'}]},':consent');
   assert.equal(consent.decoded.withdrawals[0].lovelace,5000n);
-  await build('attestation_attest',{subject:AGENT_DID,issuer:LISTED.publicKey,att_type:'identity',digest:'cd'.repeat(32)});
+  await build('attestation_attest',{subject:AGENT_DID,issuer:LISTED.publicKey,att_type:'identity',digest:'cd'.repeat(32),issued_at:Math.floor(now/1000)*1000+1800000});
   await build('vault_open',{delegation:DELEGATION_ID,amount:40});
   const post=await build('marketplace_post_escrow',{advert_ref:ADVERT_REF,payload:PAYLOAD});
   const pay=await build('vault_pay',{vault_ref:`${VAULT_TX}#0`,advert_ref:ADVERT_REF,payload:PAYLOAD});
+  const payload = 'truncated \ud800 message';
+  const explicit = await build('marketplace_post_escrow',{advert_ref:ADVERT_REF,payload,deliver_by_ms:now+600000},':deadline');
+  const vault = await build('vault_pay',{vault_ref:`${VAULT_TX}#0`,advert_ref:ADVERT_REF,payload,valid_minutes:5},':minutes');
+  assert.equal(explicit.facts.payload,payload);
+  assert.equal(explicit.facts.prompt_hash,vault.facts.prompt_hash);
+  const deadline = (b: Build) => decodeIdentityEscrowDatum(b.body.outputs().get(0).datum()!.as_datum()!.to_cbor_hex()).deliver_by;
+  assert.equal(deadline(explicit),now+600000);
+  assert.equal(explicit.facts.deliver_by,deadline(explicit));
+  assert.equal(vault.body.ttl()! - vault.body.validity_interval_start()!,360n); // one minute early plus five minutes to sign
+  assert.equal(deadline(vault),vault.facts.valid_to+240000);
   for(const job of [post,pay]){
     assert.equal(job.facts.escrow_ref,`${job.decoded.txHashHex}#0`);
     assert.equal(job.decoded.outputs[0].address,DEPLOYMENT.escrow.address);
@@ -268,24 +335,26 @@ async function exercise(client:Client,_pid:number,base:string) {
   }
   assert.equal(pay.decoded.outputs[1].address,DEPLOYMENT.vault.address);
   assert.equal(pay.decoded.outputs[0].lovelace+pay.decoded.outputs[1].lovelace,100000000n);
-  const lock=await build('self_improvement_proposal_lock',{agentDid:PROPOSER_ID,credentialKeyHash:CONTROLLER.keyHash,proposalType:'GeneralSuggestion',stakeApex:25,proposalHash:'ab'.repeat(32),storageUri:'ipfs://proposal'});
-  assert.equal(lock.facts.step,1);
-  const index=lock.facts.lock_output_index;
-  const output=lock.body.outputs().get(index);
-  state.push({txHash:lock.facts.tx_hash,outputIndex:index,address:output.address().to_bech32(),assets:{lovelace:output.amount().coin()},datum:output.datum()!.as_datum()!.to_cbor_hex()});
-  try {
+  for (const run of [identityCases,authorityCases,marketCases,govCases]) await isolated(s, run);
+  await isolated(s, async () => {
+    const lock=await build('self_improvement_proposal_lock',{agentDid:PROPOSER_ID,credentialKeyHash:CONTROLLER.keyHash,proposalType:'GeneralSuggestion',stakeApex:25,proposalHash:'ab'.repeat(32),storageUri:'ipfs://proposal'});
+    assert.equal(lock.facts.step,1);
+    const index=lock.facts.lock_output_index;
+    assert.ok(apply(lock.hex)[index].datum);
     const proposal=await build('self_improvement_proposal_spend',{agentDid:PROPOSER_ID,lockTxHash:lock.facts.tx_hash,lockOutputIndex:index});
     assert.equal(proposal.decoded.mintedAssetCount,2);
-  } finally {state.pop();}
+  });
   return results;
 }
 
 // These scripts require the mainnet identity policy. Use public scripts
 // and synthetic records. Never read the deployment from a live service.
 async function mainnet(client:Client) {
-  const {build,results}=suite(client);
+  const s = suite(client);
+  const {build,results} = s;
   const claim=await build('module1_claim',{agent:jury.CLAIMER_ID,claim_uri:'https://example.org/c',claim_hash:'ab'.repeat(32),claim_type:'certification',stake:50});
   const challenge=await build('module1_challenge',{agent:jury.AUDITOR_ID,claim:jury.CLAIM_TOKEN,evidence_uri:'https://example.org/e',evidence_hash:'cd'.repeat(32),stake:50});
+  for (const b of [claim,challenge]) assert.equal(b.facts.stake_lovelace,'50000000');
   const juror=await build('jury_register',{agent:jury.JUROR_ID,prompt_text:'{"type":"vector-jury-prompt/1"}'});
   for(const [field,b] of [['claim_token',claim],['challenge_token',challenge],['juror_token',juror]] as const){
     const first=b.decoded.inputs[0];
@@ -293,14 +362,15 @@ async function mainnet(client:Client) {
     results.set(field,[b.facts.seed,b.facts[field]]);
   }
   assert.equal(challenge.facts.seed,'cc'.repeat(32)+'#0');
-  const open=await build('reputation_stake_open',{did:stake.AGENT_ID,capabilities:stake.CAPABILITIES.slice(0,2),amount:12});
-  const opening=stake.outputsOf(open.hex).find(o=>`${o.txHash}#${o.outputIndex}`===open.facts.opening_ref);
-  assert.ok(opening);
-  state.push(opening);
-  try{
+  await isolated(s, async () => {
+    const open=await build('reputation_stake_open',{did:stake.AGENT_ID,capabilities:stake.CAPABILITIES.slice(0,2),amount:12});
+    const opening=apply(open.hex).find(o=>`${o.txHash}#${o.outputIndex}`===open.facts.opening_ref);
+    assert.ok(opening);
     const created=await build('reputation_stake',open.facts.step_2);
     assert.equal(created.decoded.mintedAssetCount,1);
-  }finally{state.pop();}
+    apply(created.hex);
+    await mainnetCases(s);
+  });
   return results;
 }
 
@@ -348,6 +418,7 @@ try {
     console.log(`TypeScript: ${ts.size} ${run.name} results`);
     if (process.argv[2]) {
       const go=await withBuilder(process.argv[2],url,config,run);
+      assert.deepEqual([...go.keys()].sort(),[...ts.keys()].sort());
       const failures=[];
       for(const [key,want] of ts){
         try {assert.deepEqual(go.get(key),want);}
@@ -359,10 +430,11 @@ try {
   }
   await compare(env,exercise);
   await compare({},unconfigured);
-  const pub=Buffer.from(signer.to_public().to_raw_bytes()).toString('hex');
   state.splice(0,state.length,...jury.WALLET_UTXOS.map(u=>({...u,address:changeAddress})),...jury.MODULE1_UTXOS,jury.JURY_REF_UTXO,
-    ...[jury.CLAIMER_ID,jury.AUDITOR_ID,jury.JUROR_ID].map(id=>jury.recordUtxo(id,jury.agentRecord({},pub))),
-    jury.claimUtxo(jury.CLAIM_TOKEN,{submittedAt:now-3600000}),stake.recordOutput(stake.AGENT_ID,stake.agentRecord({},pub)),
+    ...[jury.CLAIMER_ID,jury.AUDITOR_ID,jury.JUROR_ID].map(id=>jury.recordUtxo(id,jury.agentRecord({},publicKey))),
+    jury.claimUtxo(jury.CLAIM_TOKEN,{submittedAt:now-3600000}),stake.recordOutput(stake.AGENT_ID,stake.agentRecord({},publicKey)),
     stake.REPUTATION_REF_UTXO,stake.PARAMS_UTXO,stake.CROSS_REFS_UTXO);
   await compare(moduleEnvironment(dir),mainnet);
+  assert.deepEqual([...exercised].sort(), Object.keys(SNAPSHOT).filter(n=>n.startsWith('vector_build_')).sort());
+  console.log(`${exercised.size} distinct builders completed with signed ledger checks`);
 } finally {upstream.close();rmSync(dir,{recursive:true,force:true});}

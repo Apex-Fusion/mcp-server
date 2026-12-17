@@ -1,8 +1,10 @@
 // Run from the repo root with Node 22: node --import tsx hosted/test/compare.mts [go-binary]
 // Only loopback HTTP and disposable keys. The two processes get the same ledger state.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { CML, SLOT_CONFIG_NETWORK, createCostModels, credentialToAddress } from '@lucid-evolution/lucid';
 import { DEPLOYMENT, REF_UTXOS } from '../../packages/builder/test/fixtures/identity-world.ts';
 import { FIXTURE_UTXOS } from '../../packages/builder/test/fixtures/fixture-provider.ts';
@@ -101,6 +103,43 @@ async function checkAccept(text: string) {
   return { fee: Number(fee), refund: facts.buyer_lovelace, script: DEPLOYMENT.escrow.hash, units: budget[0].ex_units };
 }
 
+function processSample(pid: number) {
+  const path = `/proc/${pid}`;
+  const ticks = () => {
+    const stat = readFileSync(`${path}/stat`, 'utf8');
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    return Number(fields[11]) + Number(fields[12]);
+  };
+  const status = () => {
+    const text = readFileSync(`${path}/status`, 'utf8');
+    const rssKiB = memoryKiB(text, 'VmRSS');
+    return { rssKiB, peakKiB: Math.max(rssKiB, memoryKiB(text, 'VmHWM')) };
+  };
+  // smaps_rollup totals the actual resident pages. Sample only after the
+  // timed workload, when no request can leave temporary allocations in flight.
+  const idleRss = async () => {
+    await delay(350);
+    const samples = [];
+    for (let i = 0; i < 5; i++) {
+      samples.push(memoryKiB(readFileSync(`${path}/smaps_rollup`, 'utf8'), 'Rss'));
+      if (i < 4) await delay(75);
+    }
+    samples.sort((a, b) => a - b);
+    return { steadyRssKiB: samples[2], idleRssRangeKiB: [samples[0], samples[4]] };
+  };
+  return { ticks, status, idleRss };
+}
+
+function memoryKiB(text: string, field: string) {
+  const match = new RegExp(`^${field}:\\s+(\\d+)\\s+kB$`, 'm').exec(text);
+  assert.ok(match, `missing /proc field ${field}`);
+  return Number(match[1]);
+}
+
+const clockTicksPerSecond = Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }).trim());
+assert.ok(Number.isInteger(clockTicksPerSecond) && clockTicksPerSecond > 0);
+const cpuMs = (ticks: number) => 1000 * ticks / clockTicksPerSecond;
+
 async function run(binary: string | undefined, url: string) {
   return withBuilder(binary, url, identityConfig(), async (client, pid) => {
     const snapshot = JSON.parse(readFileSync('hosted/contract/tool-schemas.snapshot.json', 'utf8'));
@@ -124,26 +163,31 @@ async function run(binary: string | undefined, url: string) {
     assert.match(refused, /^Failed to build accept: This escrow was posted by another key; you are not the buyer/);
     const accepted = await checkAccept(await accept());
     console.log(binary ? 'Go' : 'TypeScript', accepted);
-    const proc = () => readFileSync(`/proc/${pid}/stat`,'utf8').split(' ');
-    const cpu = () => { const fields = proc(); return Number(fields[13])+Number(fields[14]); };
-    const memory = (key: string) => Number(readFileSync(`/proc/${pid}/status`,'utf8').split(key + ':')[1].trim().split(' ')[0]);
+    const proc = processSample(pid);
     const headings = {read:'# UTxOs for',burst:'# UTxOs for',transfer:'# Unsigned Transaction Built',accept:'# Unsigned Accept Built'};
     const groups=[];
     for (const [kind,count,parallel,op] of [['read',60,1,read],['burst',48,6,read],['transfer',24,1,send],['accept',10,1,()=>accept()]] as const) {
       const samples: number[] = [];
-      const start = cpu();
+      const start = proc.ticks();
       for (let i=0;i<count;i+=parallel) await Promise.all(Array.from({length:parallel},async()=>{
         const t=performance.now(); const response=await op(); samples.push(performance.now()-t);
         assert.ok(response.startsWith(headings[kind]),response.slice(0,300));
       }));
       samples.sort((x,y)=>x-y);
-      const metric={kind,count,parallel,rssKiB:memory('VmRSS'),peakKiB:memory('VmHWM'),cpuTicks:cpu()-start,
-        p50_ms:samples[Math.ceil(.50*count)-1],p95_ms:samples[Math.ceil(.95*count)-1]};
+      const cpuTicks = proc.ticks() - start;
+      const metric = { kind, count, parallel, ...proc.status(), cpuTicks, cpu_ms: cpuMs(cpuTicks),
+        p50_ms: samples[Math.ceil(.50*count)-1], p95_ms: samples[Math.ceil(.95*count)-1] };
       groups.push(metric);
       console.log(JSON.stringify(metric));
     }
-    const cpuTicks=groups.reduce((total,g)=>total+g.cpuTicks,0);
-    return {groups,cpuTicks,rssKiB:memory('VmRSS'),result:{listing,refused,refund:accepted.refund,script:accepted.script}};
+    const cpuTicks = groups.reduce((total, g) => total + g.cpuTicks, 0);
+    const calls = groups.reduce((total, g) => total + g.count, 0);
+    const peakGroupCpuTicks = Math.max(...groups.map(g => g.cpuTicks));
+    const idle = await proc.idleRss();
+    const peakRssKiB = Math.max(...groups.map(g => g.peakKiB), proc.status().peakKiB, idle.idleRssRangeKiB[1]);
+    console.log(JSON.stringify({ summary: binary ? 'Go' : 'TypeScript', ...idle, peakRssKiB,
+      cpuTicks, cpu_ms: cpuMs(cpuTicks), cpuPerCall_ms: cpuMs(cpuTicks) / calls, peakGroupCpu_ms: cpuMs(peakGroupCpuTicks) }));
+    return { groups, cpuTicks, steadyRssKiB: idle.steadyRssKiB, result: { listing, refused, refund: accepted.refund, script: accepted.script } };
   });
 }
 try {
@@ -161,7 +205,7 @@ try {
         assert.ok(after.p95_ms<=before.p95_ms,`${after.kind} p95 increased from ${before.p95_ms} to ${after.p95_ms} ms`);
       }
       assert.ok(go.cpuTicks<baseline.cpuTicks,'CPU time per completed call did not fall');
-      assert.ok(go.rssKiB<baseline.rssKiB,'resident memory did not fall');
+      assert.ok(go.steadyRssKiB < baseline.steadyRssKiB, 'steady resident memory did not fall');
       console.log('Release comparison passed: no p95 regression, lower CPU and resident memory.');
     }
   }
