@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/Salvionied/apollo/v2"
 	"github.com/Salvionied/apollo/v2/backend"
 	"github.com/blinklabs-io/gouroboros/cbor"
+	"github.com/blinklabs-io/gouroboros/ledger/babbage"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
+	"github.com/blinklabs-io/gouroboros/ledger/shelley"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 )
@@ -22,6 +25,8 @@ type Chain struct {
 	ctx                      context.Context
 	Node                     *provider.Client
 	Params                   backend.ProtocolParameters
+	prices                   common.ExUnitPrice
+	liveClock                bool
 	StartMS                  int64
 	Address                  common.Address
 	Wallet                   []common.Utxo
@@ -38,7 +43,7 @@ func Open(ctx context.Context, node *provider.Client, changeAddress string) (*Ch
 	if err != nil || common.CheckAddressFullyConsumed(addr) != nil {
 		return nil, fmt.Errorf("Invalid change address: No address type matched for: %s", changeAddress)
 	}
-	params, err := node.Parameters(ctx)
+	params, prices, err := node.BuildParameters(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +60,13 @@ func Open(ctx context.Context, node *provider.Client, changeAddress string) (*Ch
 			return nil, errors.New("The node returned an output at a different wallet address.")
 		}
 	}
-	return &Chain{ctx: ctx, Node: node, Params: params, Address: addr, Wallet: wallet}, nil
+	// Keep JSON-only native scripts in balance reads, but do not spend
+	// an output when the node cannot establish the script's byte cost.
+	wallet = slices.DeleteFunc(wallet, provider.UnverifiedScriptBytes)
+	if len(wallet) == 0 {
+		return nil, errors.New("No wallet input has verifiable script bytes for fee calculation.")
+	}
+	return &Chain{ctx: ctx, Node: node, Params: params, prices: prices, Address: addr, Wallet: wallet}, nil
 }
 
 func (c *Chain) WalletKey() (common.Blake2b224, error) {
@@ -67,8 +78,7 @@ func (c *Chain) WalletKey() (common.Blake2b224, error) {
 
 func (c *Chain) CheckCollateral() error {
 	for _, u := range c.Wallet {
-		amount := u.Output.Amount()
-		if u.Output.Assets() == nil && amount.IsUint64() && amount.Uint64() >= 5_000_000 {
+		if UsableCollateral(c, u) {
 			return nil
 		}
 	}
@@ -136,13 +146,35 @@ func (c *Chain) EvaluateTx(tx []byte, inputs []common.Utxo) (map[common.Redeemer
 
 func (c *Chain) NewTx() (*Tx, error) {
 	a := apollo.New(c).WithContext(c.ctx).SetWallet(apollo.NewExternalWallet(c.Address)).
-		SetChangeAddress(c.Address).AddLoadedUTxOs(c.Wallet...).SetCollateralAmount(5_000_000)
+		SetChangeAddress(c.Address).AddLoadedUTxOs(c.Wallet...).SetCollateralAmount(collateralAmount)
 	for _, u := range c.Refs {
 		if _, err := a.AddReferenceInput(u.Id.Id().String(), int(u.Id.Index())); err != nil {
 			return nil, err
 		}
 	}
 	return &Tx{Apollo: a.DisableExecutionUnitsEstimation(), chain: c}, nil
+}
+
+// ReadyTime samples the wall clock only after the wallet and chain clock
+// are ready. A supplied timestamp denotes a replay at a fixed time.
+func (c *Chain) ReadyTime(now int64) (int64, error) {
+	return c.readyTime(now, false)
+}
+
+// EscrowTime leaves clock error rendering to the escrow adapter.
+func (c *Chain) EscrowTime(now int64) (int64, error) {
+	return c.readyTime(now, true)
+}
+
+func (c *Chain) readyTime(now int64, escrow bool) (int64, error) {
+	if now != 0 {
+		return now, nil
+	}
+	if err := c.loadClock(escrow); err != nil {
+		return 0, err
+	}
+	c.liveClock = true
+	return time.Now().UnixMilli(), nil
 }
 
 // Window converts the millisecond bounds to Vector's one-second slots, not
@@ -155,7 +187,7 @@ func (c *Chain) EscrowWindow(tx *Tx, from, until int64) error {
 	return c.setWindow(tx, from, until, true)
 }
 
-func (c *Chain) setWindow(tx *Tx, from, until int64, escrow bool) error {
+func (c *Chain) loadClock(escrow bool) error {
 	start := c.StartMS
 	var err error
 	if start == 0 {
@@ -167,24 +199,34 @@ func (c *Chain) setWindow(tx *Tx, from, until int64, escrow bool) error {
 		}
 		return err
 	}
-	if start%1000 != 0 {
-		if !escrow {
-			return fmt.Errorf("The chain's slot zero time (%d ms) is not a whole number of seconds, so the validity window cannot be placed on slot boundaries; nothing was built.", start)
-		}
+	if !escrow && start%1000 != 0 {
+		return fmt.Errorf("The chain's slot zero time (%d ms) is not a whole number of seconds, so the validity window cannot be placed on slot boundaries; nothing was built.", start)
+	}
+	c.StartMS = start
+	return nil
+}
+
+func (c *Chain) setWindow(tx *Tx, from, until int64, escrow bool) error {
+	if err := c.loadClock(escrow); err != nil {
+		return err
+	}
+	start := c.StartMS
+	if escrow && start%1000 != 0 {
 		return fmt.Errorf("The chain's slot zero time (%d ms) is not a whole number of seconds, so the validity range cannot be placed on slot boundaries the way Accept and Reclaim need; nothing was built.", start)
 	}
 	if from < start || until <= from {
 		return errors.New("Invalid transaction validity range.")
 	}
-	c.StartMS = start
 	tx.SetValidityStart((from - start) / 1000).SetTtl((until - start) / 1000)
 	return nil
 }
 
 type Build struct {
-	CBOR string
-	Hash string
-	Fee  int64
+	CBOR    string
+	Hash    string
+	Fee     int64
+	Inputs  []shelley.ShelleyTransactionInput
+	Outputs []babbage.BabbageTransactionOutput
 }
 
 // Finish evaluates the actual unsigned transaction, not a signed draft. A fee
@@ -195,7 +237,7 @@ func Finish(plan *Tx, floor int64) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		wire, err := tx.GetTxCbor()
+		wire, err := plan.finalWire(tx, floor)
 		if err != nil {
 			return Build{}, err
 		}
@@ -212,7 +254,14 @@ func Finish(plan *Tx, floor int64) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		return Build{CBOR: hex.EncodeToString(wire), Hash: common.Blake2b256Hash(body).String(), Fee: tx.GetTx().Fee().Int64()}, nil
+		result := tx.GetTx()
+		if plan.chain.liveClock && result.Body.Ttl != 0 && time.Now().UnixMilli() >= plan.chain.StartMS+int64(result.Body.Ttl)*1000 {
+			return Build{}, errors.New("The transaction expired while it was being built. Build the transaction again.")
+		}
+		return Build{
+			CBOR: hex.EncodeToString(wire), Hash: common.Blake2b256Hash(body).String(), Fee: int64(result.Body.TxFee),
+			Inputs: result.Body.TxInputs.Items(), Outputs: result.Body.TxOutputs,
+		}, nil
 	}
 	return Build{}, errors.New("execution budget did not converge")
 }

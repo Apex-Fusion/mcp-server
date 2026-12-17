@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/plutus"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
@@ -64,8 +65,15 @@ func KeyHash(address string) (string, error) {
 
 var identifierPattern = regexp.MustCompile(`^(?:did:vector:(?:agent:[a-f0-9]{56}:)?)?([a-f0-9]{64})$`)
 
+// Trim matches String.prototype.trim on user-supplied text.
+func Trim(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r)
+	})
+}
+
 func Identifier(did string) (string, error) {
-	v := strings.TrimSpace(did)
+	v := Trim(did)
 	m := identifierPattern.FindStringSubmatch(v)
 	if m == nil {
 		return "", fmt.Errorf("%.120q is not a did:vector DID: expected did:vector:<64 lowercase hex> or did:vector:agent:<policy>:<64 lowercase hex>.", v)

@@ -17,6 +17,10 @@ import (
 type Tx struct {
 	*apollo.Apollo
 	chain       *Chain
+	inputs      []common.Utxo
+	collateral  []common.Utxo
+	payments    int
+	sponsored   bool
 	spends      []spend
 	mints       []mint
 	withdrawals []withdrawal
@@ -40,21 +44,57 @@ type withdrawal struct {
 	amount  uint64
 }
 
-// AddSeed forces the identifier's seed (or a required fee input) to be spent.
-// Apollo excludes preselected inputs from automatic collateral selection.
-// The ledger permits overlap when this is the only eligible pure output:
-// spending succeeds or collateral is taken, never both.
+// AddSeed pins the input that determines the identifier. The planner chooses
+// collateral after all pinned inputs are known.
 func (p *Tx) AddSeed(seed common.Utxo) {
 	p.AddInput(seed)
-	if seed.Output.Assets() != nil || seed.Output.Amount().Uint64() < 5_000_000 {
-		return
+}
+
+func (p *Tx) AddInput(u common.Utxo) *Tx {
+	p.inputs = append(p.inputs, u)
+	p.Apollo.AddInput(u)
+	return p
+}
+
+func (p *Tx) AddCollateral(u common.Utxo) *Tx {
+	p.collateral = append(p.collateral, u)
+	p.Apollo.AddCollateral(u)
+	return p
+}
+
+func (p *Tx) AddPayment(payment apollo.PaymentI) *Tx {
+	p.payments++
+	p.Apollo.AddPayment(payment)
+	return p
+}
+
+func (p *Tx) PayToAddress(addr common.Address, n int64, units ...apollo.Unit) *Tx {
+	p.payments++
+	p.Apollo.PayToAddress(addr, n, units...)
+	return p
+}
+
+func (p *Tx) PayToContract(addr common.Address, datum *common.Datum, n int64, units ...apollo.Unit) *Tx {
+	p.payments++
+	p.Apollo.PayToContract(addr, datum, n, units...)
+	return p
+}
+
+func (p *Tx) AddRequiredSigner(key common.Blake2b224) *Tx {
+	if key != p.chain.Address.PaymentKeyHash() {
+		p.sponsored = true
 	}
-	for _, u := range p.chain.Wallet {
-		if evaluationKey(u.Id) != evaluationKey(seed.Id) && u.Output.Assets() == nil && u.Output.Amount().Uint64() >= 5_000_000 {
-			return
-		}
+	p.Apollo.AddRequiredSigner(key)
+	return p
+}
+
+// Apollo appends at most one ordinary change output, after all payments.
+// Change and an intended payment can have the same address.
+func (p *Tx) changeIndex(built *apollo.Apollo) int {
+	if len(built.GetTx().Body.TxOutputs) == p.payments+1 {
+		return p.payments
 	}
-	p.AddCollateral(seed)
+	return -1
 }
 
 func (p *Tx) Spend(u common.Utxo, r common.Datum) {
@@ -97,24 +137,6 @@ func (p *Tx) build() *apollo.Apollo {
 	}
 	return a
 }
-func (p *Tx) complete(floor int64) (*apollo.Apollo, error) {
-	if p.err != nil {
-		return nil, p.err
-	}
-	if len(p.spends)+len(p.mints)+len(p.withdrawals) == 0 && floor == 0 {
-		return p.Complete()
-	}
-	// SetFee disables size and reference fee estimation. Calculate the fee
-	// first, then enforce the family floor only when the estimate was lower.
-	tx, err := p.build().Complete()
-	if err != nil {
-		return nil, err
-	}
-	if tx.GetTx().Fee().Int64() < floor {
-		return p.build().SetFee(floor).Complete()
-	}
-	return tx, nil
-}
 
 func (p *Tx) measure(built *apollo.Apollo, wire []byte) (bool, error) {
 	tx := built.GetTx()
@@ -128,6 +150,8 @@ func (p *Tx) measure(built *apollo.Apollo, wire []byte) (bool, error) {
 		if j := slices.IndexFunc(p.spends, func(s spend) bool { return evaluationKey(s.input.Id) == key }); j >= 0 {
 			bindings[common.RedeemerKey{Tag: common.RedeemerTagSpend, Index: uint32(i)}] = &p.spends[j].action
 			resolved = append(resolved, p.spends[j].input)
+		} else if j := slices.IndexFunc(p.inputs, func(u common.Utxo) bool { return evaluationKey(u.Id) == key }); j >= 0 {
+			resolved = append(resolved, p.inputs[j])
 		} else if j := slices.IndexFunc(p.chain.Wallet, func(u common.Utxo) bool { return evaluationKey(u.Id) == key }); j >= 0 {
 			resolved = append(resolved, p.chain.Wallet[j])
 		}
