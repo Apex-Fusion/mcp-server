@@ -39,6 +39,25 @@ func TestSafeURL(t *testing.T) {
 	}
 }
 
+func TestSafeURLPath(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{"/one/./two/%2e%2E/a%2fb//%5C", "/one/a%2fb//%5C"},
+		{"/abc%2Fdef/%2e./.%2E//end/%252e?parent=/../", "//end/%252e?parent=/../"},
+		{"/a b/%2F/./c/%5c", "/a%20b/%2F/c/%5c"},
+		{"/prefix//parent/%2E%2e", "/prefix//"},
+		{"/one/%2e", "/one/"},
+		{"/%2e%2F..//", "/%2e%2F..//"},
+	} {
+		u, err := SafeURL("https://supplier.example" + tc.path)
+		if err != nil {
+			t.Fatalf("path %q: %v", tc.path, err)
+		}
+		if got := u.RequestURI(); got != tc.want {
+			t.Errorf("path %q: got %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestPrivateAddressRanges(t *testing.T) {
 	for _, set := range []struct {
 		private bool

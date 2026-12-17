@@ -35,6 +35,7 @@ func (c *Client) Submit(ctx context.Context, signed []byte) (string, error) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, submitURL(), bytes.NewReader(signed))
 	if err != nil {
+		observe.Fail(ctx)
 		return "", &requestError{submitOperation, "network error", err}
 	}
 	req.GetBody = nil
@@ -50,30 +51,46 @@ func (c *Client) Submit(ctx context.Context, signed []byte) (string, error) {
 	defer observe.Upstream(ctx, time.Now())
 	res, err := once.Do(req)
 	if err != nil {
+		observe.Fail(ctx)
 		return "", &requestError{submitOperation, "network error", err}
 	}
 	defer res.Body.Close()
 	status := res.StatusCode
 	if status >= 300 && status < 400 {
-		return "", fmt.Errorf("%s: %d %s", submitOperation, status, http.StatusText(status))
+		observe.Fail(ctx)
+		return "", &HTTPStatusError{operation: submitOperation, StatusCode: status}
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, submitResponseLimit+1))
+	var body []byte
+	overLimit := exceedsDeclaredSize(res, submitResponseLimit)
+	if !overLimit {
+		body, err = io.ReadAll(io.LimitReader(res.Body, submitResponseLimit+1))
+		overLimit = len(body) > submitResponseLimit
+	}
 	if status < 200 || status >= 300 {
 		detail := "response could not be read"
 		switch {
 		case err != nil:
-		case len(body) > submitResponseLimit:
+		case overLimit:
 			detail = "response exceeds the size limit"
 		default:
 			detail = c.Scrub(string(body))
 		}
-		label := strings.TrimSpace(fmt.Sprintf("%d %s", status, http.StatusText(status)))
-		return "", fmt.Errorf("Transaction submission rejected (%s): %s", label, detail)
+		if status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout {
+			observe.Fail(ctx)
+		} else {
+			observe.Refuse(ctx)
+		}
+		return "", fmt.Errorf("Transaction submission rejected (%s): %s", statusLabel(status), detail)
 	}
-	if err != nil || len(body) > submitResponseLimit {
+	if err != nil || overLimit {
+		observe.Fail(ctx)
 		return "", errSubmitHash
 	}
-	return parseSubmitHash(body)
+	hash, err := parseSubmitHash(body)
+	if err != nil {
+		observe.Fail(ctx)
+	}
+	return hash, err
 }
 
 func parseSubmitHash(body []byte) (string, error) {

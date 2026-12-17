@@ -9,21 +9,33 @@ import (
 	"math/big"
 	"strconv"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Salvionied/apollo/v2/backend"
+	"github.com/blinklabs-io/gouroboros/cbor"
+	"github.com/blinklabs-io/gouroboros/ledger/common"
 )
 
 // Parameters reads the current fee, size and execution limits from Ogmios.
 func (c *Client) Parameters(ctx context.Context) (backend.ProtocolParameters, error) {
+	p, _, err := c.BuildParameters(ctx)
+	return p, err
+}
+
+// BuildParameters also keeps the exact execution prices for final fee
+// calculation. Apollo takes floats, which can round at a lovelace boundary.
+func (c *Client) BuildParameters(ctx context.Context) (backend.ProtocolParameters, common.ExUnitPrice, error) {
+	var prices common.ExUnitPrice
 	const method = "queryLedgerState/protocolParameters"
 	raw, err := rpc[wireParameters](ctx, c, method, nil)
 	if err != nil {
-		return backend.ProtocolParameters{}, err
+		return backend.ProtocolParameters{}, prices, err
 	}
-	p, err := raw.parameters()
+	p, err := raw.parameters(&prices)
 	if err != nil {
-		return backend.ProtocolParameters{}, fmt.Errorf("%s: %w", ogmiosOperation(method), err)
+		observe.Fail(ctx)
+		return backend.ProtocolParameters{}, prices, fmt.Errorf("%s: %w", ogmiosOperation(method), err)
 	}
-	return p, nil
+	return p, prices, nil
 }
 
 type wireParameters struct {
@@ -70,7 +82,7 @@ type wireExUnits struct {
 	CPU    uint64 `json:"cpu"`
 }
 
-func (w wireParameters) parameters() (backend.ProtocolParameters, error) {
+func (w wireParameters) parameters(prices *common.ExUnitPrice) (backend.ProtocolParameters, error) {
 	coins := w.MinUTxODepositCoefficient
 	if coins == nil {
 		coins = w.CoinsPerUTxOByte
@@ -88,6 +100,8 @@ func (w wireParameters) parameters() (backend.ProtocolParameters, error) {
 		mem == nil || cpu == nil || w.MaxTxExecution.Memory == 0 || w.MaxTxExecution.CPU == 0 || w.Version.Major < 0 || w.Version.Minor < 0 {
 		return backend.ProtocolParameters{}, errors.New("missing or invalid protocol parameters")
 	}
+	prices.MemPrice = &cbor.Rat{Rat: mem.Rat}
+	prices.StepPrice = &cbor.Rat{Rat: cpu.Rat}
 	priceMem, _ := mem.Float64()
 	priceStep, _ := cpu.Float64()
 	if math.IsInf(priceMem, 0) || math.IsInf(priceStep, 0) {

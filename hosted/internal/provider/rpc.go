@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 )
 
@@ -23,6 +24,7 @@ func (c *Client) RPC(ctx context.Context, method string, params, dest any) error
 		return err
 	}
 	if err := json.Unmarshal(raw, dest); err != nil {
+		observe.Fail(ctx)
 		return &requestError{ogmiosOperation(method), "invalid response", err}
 	}
 	return nil
@@ -39,6 +41,7 @@ func (c *Client) Tip(ctx context.Context) (uint64, error) {
 		Slot *uint64 `json:"slot"`
 	}
 	if json.Unmarshal(raw, &tip) != nil || tip.Slot == nil || *tip.Slot > 1<<53-1 {
+		observe.Fail(ctx)
 		return 0, ErrInvalidTip
 	}
 	return *tip.Slot, nil
@@ -75,6 +78,7 @@ func (c *Client) Reward(ctx context.Context, address string) (int64, error) {
 		if strings.EqualFold(hash, r.Credential) {
 			n := r.Rewards.ADA.Lovelace
 			if n == nil || *n < 0 || *n > 1<<53-1 {
+				observe.Fail(ctx)
 				return 0, errors.New(ogmiosOperation(method) + ": invalid response")
 			}
 			return *n, nil
@@ -88,8 +92,14 @@ func (c *Client) Reward(ctx context.Context, address string) (int64, error) {
 		Status    string `json:"status"`
 		Available string `json:"rewards_available"`
 	}
-	if err := c.Koios(ctx, "account_info", map[string][]string{"_stake_addresses": {address}}, &rows); err != nil {
-		return 0, err
+	const route = "account_info"
+	const operation = "Koios request failed (" + route + ")"
+	if err := c.Koios(ctx, route, map[string][]string{"_stake_addresses": {address}}, &rows); err != nil {
+		reason := strings.TrimPrefix(err.Error(), "Koios "+route+": ")
+		if reason == "null response" || reason == "could not read response" {
+			reason = "invalid response"
+		}
+		return 0, &requestError{operation, reason, err}
 	}
 	for _, row := range rows {
 		if row.Address == address {
@@ -98,7 +108,8 @@ func (c *Client) Reward(ctx context.Context, address string) (int64, error) {
 			}
 			n, err := strconv.ParseUint(row.Available, 10, 63)
 			if err != nil {
-				return 0, errors.New("Koios request failed (account_info): invalid response")
+				observe.Fail(ctx)
+				return 0, errors.New(operation + ": invalid response")
 			}
 			return int64(n), nil
 		}

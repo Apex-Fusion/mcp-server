@@ -138,18 +138,19 @@ func TestReadResponseLimits(t *testing.T) {
 }
 
 func TestRedirectPolicy(t *testing.T) {
-	const origin = "https://operator.example"
+	const origin = "https://operator.example/root/index"
 	for _, tc := range []struct {
-		name, method, location string
-		trusted                bool
-		want                   error
+		name, method, location, wantPath string
+		trusted                          bool
+		want                             error
 	}{
 		{name: "untrusted", method: "GET", location: "/next", want: ErrRedirect},
 		{name: "write", method: "POST", location: "/next", trusted: true, want: ErrRedirect},
-		{name: "malformed location", method: "GET", location: "https://origin.example/%secret", trusted: true, want: ErrRedirect},
+		{name: "malformed location", method: "GET", location: "https://origin.example/%secret/../next", trusted: true, want: ErrRedirect},
 		{name: "downgrade", method: "GET", location: "http://operator.example/next", trusted: true, want: ErrRedirect},
 		{name: "cross-origin private", method: "GET", location: "https://127.0.0.1/next", trusted: true, want: ErrPrivateAddress},
 		{name: "same-origin read", method: "GET", location: "/next", trusted: true},
+		{name: "relative path with mixed dot segments", method: "GET", location: "a/b/%2E%2e/..//a%2Fb", wantPath: "/root//a%2Fb", trusted: true},
 		{name: "cross-origin read", method: "GET", location: "https://public.example/next", trusted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -161,8 +162,12 @@ func TestRedirectPolicy(t *testing.T) {
 				if calls == 1 {
 					return answer(307, -1, redirectBody, http.Header{"Location": {tc.location}}), nil
 				}
-				if tc.want != nil || req.URL.Path != "/next" || req.Method != "GET" {
-					t.Fatal("request followed a refused redirect or used the wrong target")
+				path := tc.wantPath
+				if path == "" {
+					path = "/next"
+				}
+				if tc.want != nil || req.URL.EscapedPath() != path || req.Method != "GET" {
+					t.Fatalf("request followed a refused redirect or used the wrong target: %q", req.URL.EscapedPath())
 				}
 				for key := range secret {
 					want := ""
@@ -241,6 +246,62 @@ func TestOutboundFailureStage(t *testing.T) {
 			status, media, data, err := n.fetch(ctx, true, http.MethodGet, endpoint, nil, nil, 10, tc.timeout)
 			if status != tc.status || !errors.Is(err, tc.want) || media != "" || data != nil || strings.Contains(err.Error(), "secret") {
 				t.Fatalf("unsafe or incorrect failure: status %d, media %q, body %q, error %v", status, media, data, err)
+			}
+		})
+	}
+}
+
+func TestTLSHandshakeLifetime(t *testing.T) {
+	for _, tc := range []struct {
+		name, method string
+		trusted      bool
+		cancel       bool
+	}{
+		{name: "pooled timeout", method: "GET", trusted: true},
+		{name: "one-shot timeout", method: "POST", trusted: true},
+		{name: "guarded timeout", method: "POST"},
+		{name: "one-shot cancellation", method: "POST", trusted: true, cancel: true},
+		{name: "guarded cancellation", method: "POST", cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, peer := net.Pipe()
+			defer client.Close()
+			defer peer.Close()
+			if err := peer.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			n := newTransportSet(func(_ context.Context, _, _ string) (net.Conn, error) {
+				return client, nil
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			want := ErrNetwork
+			if tc.cancel {
+				want = context.Canceled
+			} else {
+				for _, rt := range []http.RoundTripper{n.trusted, n.oneShot, n.guarded} {
+					tr := rt.(*http.Transport)
+					// Scale the configured cap down, but leave a missing cap disabled.
+					tr.TLSHandshakeTimeout = min(tr.TLSHandshakeTimeout, 50*time.Millisecond)
+				}
+			}
+			result := make(chan error, 1)
+			go func() {
+				_, _, _, err := n.fetch(ctx, tc.trusted, tc.method, "https://192.0.2.1/", nil, nil, 10, 3*time.Second)
+				result <- err
+			}()
+			if tc.cancel {
+				var first [1]byte
+				if _, err := io.ReadFull(peer, first[:]); err != nil {
+					t.Fatalf("handshake did not start: %v", err)
+				}
+				cancel()
+			}
+			if _, err := io.Copy(io.Discard, peer); err != nil {
+				t.Fatalf("handshake socket did not close: %v", err)
+			}
+			if err := <-result; !errors.Is(err, want) {
+				t.Fatalf("handshake failure %v, want %v", err, want)
 			}
 		})
 	}

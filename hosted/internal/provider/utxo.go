@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/blinklabs-io/gouroboros/ledger/babbage"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
@@ -82,6 +83,7 @@ func (c *Client) utxos(ctx context.Context, params any) ([]common.Utxo, error) {
 	for i, row := range rows {
 		u, err := row.utxo()
 		if err != nil {
+			observe.Fail(ctx)
 			return nil, fmt.Errorf("%s: output %d: %w", ogmiosOperation(utxoMethod), i, err)
 		}
 		utxos[i] = u
@@ -163,44 +165,114 @@ func outputValue(raw json.RawMessage) (mary.MaryTransactionOutputValue, error) {
 	}
 	output.Amount = uint64(coins)
 
-	var assetData map[common.Blake2b224]map[cbor.ByteString]*big.Int
-	for key, rawPolicy := range parts {
-		if key == "ada" || key == "coins" || key == "lovelace" {
+	var sums outputAssets
+	for key, raw := range parts {
+		var err error
+		switch key {
+		case "ada", "coins", "lovelace":
 			continue
+		case "assets":
+			err = sums.addLegacy(raw)
+		default:
+			err = sums.addPolicy(key, raw)
 		}
-		var policy common.Blake2b224
-		if policy.UnmarshalText([]byte(key)) != nil {
-			return output, errors.New("invalid asset policy ID")
+		if err != nil {
+			return output, err
 		}
-		var amounts map[string]json.Number
-		if err := json.Unmarshal(rawPolicy, &amounts); err != nil || amounts == nil {
-			return output, errors.New("invalid policy assets")
-		}
-		if len(amounts) == 0 {
-			continue
-		}
-		if assetData == nil {
-			assetData = make(map[common.Blake2b224]map[cbor.ByteString]*big.Int)
-		}
-		assets := make(map[cbor.ByteString]*big.Int, len(amounts))
-		for hexName, amount := range amounts {
-			name, err := hex.DecodeString(hexName)
-			if err != nil || len(name) > 32 {
-				return output, errors.New("invalid asset name")
-			}
-			qty, ok := new(big.Int).SetString(amount.String(), 10)
-			if !ok || qty.Sign() < 0 {
-				return output, errors.New("invalid asset quantity")
-			}
-			assets[cbor.NewByteString(name)] = qty
-		}
-		assetData[policy] = assets
 	}
-	if assetData != nil {
-		assets := common.NewMultiAsset(assetData)
+	if sums != nil {
+		assets := common.NewMultiAsset(map[common.Blake2b224]map[cbor.ByteString]*big.Int(sums))
 		output.Assets = &assets
 	}
 	return output, nil
+}
+
+type outputAssets map[common.Blake2b224]map[cbor.ByteString]*big.Int
+
+// Legacy amounts put their tokens under assets. Their keys can be policy
+// maps or full asset IDs, with a dot before the name in old Ogmios replies.
+func (a *outputAssets) addLegacy(raw json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return errors.New("invalid assets")
+	}
+	for unit, value := range fields {
+		if value[0] == '{' {
+			if err := a.addPolicy(unit, value); err != nil {
+				return err
+			}
+			continue
+		}
+		id, name, split := strings.Cut(unit, ".")
+		if width := 2 * common.Blake2b224Size; !split && len(unit) > width {
+			id, name = unit[:width], unit[width:]
+		}
+		var policy common.Blake2b224
+		if policy.UnmarshalText([]byte(id)) != nil {
+			return errors.New("invalid asset policy ID")
+		}
+		var amount json.Number
+		if json.Unmarshal(value, &amount) != nil {
+			return errors.New("invalid asset quantity")
+		}
+		if err := addAsset(a.forPolicy(policy, 1), name, amount); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *outputAssets) addPolicy(key string, raw json.RawMessage) error {
+	var policy common.Blake2b224
+	if policy.UnmarshalText([]byte(key)) != nil {
+		return errors.New("invalid asset policy ID")
+	}
+	var amounts map[string]json.Number
+	if err := json.Unmarshal(raw, &amounts); err != nil || amounts == nil {
+		return errors.New("invalid policy assets")
+	}
+	if len(amounts) == 0 {
+		return nil
+	}
+	assets := a.forPolicy(policy, len(amounts))
+	for name, amount := range amounts {
+		if err := addAsset(assets, name, amount); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *outputAssets) forPolicy(policy common.Blake2b224, size int) map[cbor.ByteString]*big.Int {
+	if *a == nil {
+		*a = make(outputAssets)
+	}
+	assets := (*a)[policy]
+	if assets == nil {
+		assets = make(map[cbor.ByteString]*big.Int, size)
+		(*a)[policy] = assets
+	}
+	return assets
+}
+
+func addAsset(assets map[cbor.ByteString]*big.Int, hexName string, amount json.Number) error {
+	if len(hexName) > 64 {
+		return errors.New("invalid asset name")
+	}
+	name, err := hex.DecodeString(hexName)
+	if err != nil {
+		return errors.New("invalid asset name")
+	}
+	qty, ok := new(big.Int).SetString(amount.String(), 10)
+	if !ok || qty.Sign() < 0 {
+		return errors.New("invalid asset quantity")
+	}
+	key := cbor.NewByteString(name)
+	if _, exists := assets[key]; exists {
+		return errors.New("duplicate asset in output value")
+	}
+	assets[key] = qty
+	return nil
 }
 
 // Apply the same 64-level bound as the TS provider before passing datum CBOR
@@ -266,11 +338,14 @@ func newDatumOption(variant uint, content any) (*babbage.BabbageTransactionOutpu
 }
 
 type wireScript struct {
-	Language string `json:"language"`
-	CBOR     string `json:"cbor"`
-	V1       string `json:"plutus:v1"`
-	V2       string `json:"plutus:v2"`
-	V3       string `json:"plutus:v3"`
+	Language string          `json:"language"`
+	CBOR     string          `json:"cbor"`
+	V1       string          `json:"plutus:v1"`
+	V2       string          `json:"plutus:v2"`
+	V3       string          `json:"plutus:v3"`
+	Native   json.RawMessage `json:"native"`
+	JSON     json.RawMessage `json:"json"`
+	Hash     string          `json:"hash"`
 }
 
 func (w *wireScript) scriptRef() (*common.ScriptRef, error) {
@@ -286,6 +361,12 @@ func (w *wireScript) scriptRef() (*common.ScriptRef, error) {
 			language, src = "plutus:v1", w.V1
 		case w.V3 != "":
 			language, src = "plutus:v3", w.V3
+		case language == "native" || len(w.Native) != 0:
+			raw := w.JSON
+			if len(raw) == 0 || string(raw) == "null" {
+				raw = w.Native
+			}
+			return nativeScriptRefFromJSON(raw, w.Hash)
 		default:
 			return nil, errors.New("no reference script CBOR")
 		}
@@ -295,11 +376,7 @@ func (w *wireScript) scriptRef() (*common.ScriptRef, error) {
 		return nil, errors.New("invalid reference script hex")
 	}
 	if language == "native" {
-		var script common.NativeScript
-		if n, err := cbor.Decode(data, &script); err != nil || n != len(data) {
-			return nil, errors.New("invalid native reference script CBOR")
-		}
-		return &common.ScriptRef{Type: common.ScriptRefTypeNativeScript, Script: script}, nil
+		return nativeScriptRef(data, false, "")
 	}
 	if len(data) == 0 || data[0]&cbor.CborTypeMask != cbor.CborTypeByteString || datumCBOR.Wellformed(data) != nil {
 		return nil, errors.New("invalid reference script CBOR wrapper")

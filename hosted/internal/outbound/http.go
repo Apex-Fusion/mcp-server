@@ -65,17 +65,22 @@ type transportSet struct {
 
 var dialer = net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 
-var requests = transportSet{
-	trusted: transport(dialer.DialContext, false),
-	oneShot: transport(dialer.DialContext, true),
-	guarded: transport(publicDial(dialer.DialContext), true),
-	lookup:  net.DefaultResolver.LookupNetIP,
+var requests = newTransportSet(dialer.DialContext)
+
+func newTransportSet(dial dialFunc) transportSet {
+	return transportSet{
+		trusted: transport(dial, false),
+		oneShot: transport(oneShotDial(dial), true),
+		guarded: transport(publicDial(dial), true),
+		lookup:  net.DefaultResolver.LookupNetIP,
+	}
 }
 
-func transport(dial dialFunc, guarded bool) *http.Transport {
+func transport(dial dialFunc, singleUse bool) *http.Transport {
 	return &http.Transport{
 		DialContext:            dial,
-		DisableKeepAlives:      guarded,
+		TLSHandshakeTimeout:    10 * time.Second,
+		DisableKeepAlives:      singleUse,
 		DisableCompression:     true, // keep the declared length before decoding gzip
 		IdleConnTimeout:        90 * time.Second,
 		MaxIdleConns:           100,
@@ -85,8 +90,15 @@ func transport(dial dialFunc, guarded bool) *http.Transport {
 
 const maxRedirects = 20
 
-func (t transportSet) fetch(ctx context.Context, trusted bool, method, rawURL string, headers http.Header, body []byte, limit int64, timeout time.Duration) (int, string, []byte, error) {
-	defer observe.Upstream(ctx, time.Now())
+func (t transportSet) fetch(parent context.Context, trusted bool, method, rawURL string, headers http.Header, body []byte, limit int64, timeout time.Duration) (status int, contentType string, data []byte, err error) {
+	start := time.Now()
+	defer func() {
+		observe.Upstream(parent, start)
+		switch err {
+		case ErrNetwork, ErrTimeout, ErrIncompleteBody:
+			observe.Fail(parent)
+		}
+	}()
 	u, err := requestURL(rawURL, trusted)
 	if err != nil {
 		return 0, "", nil, err
@@ -97,7 +109,7 @@ func (t transportSet) fetch(ctx context.Context, trusted bool, method, rawURL st
 	if timeout == 0 {
 		timeout = 90 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	if method == "" {
@@ -120,11 +132,7 @@ func (t transportSet) fetch(ctx context.Context, trusted bool, method, rawURL st
 		if !follow || redirects >= maxRedirects || !redirectStatus(status) || location == "" {
 			return status, "", nil, ErrRedirect
 		}
-		ref, err := u.Parse(location)
-		if err != nil {
-			return status, "", nil, ErrRedirect
-		}
-		next, err := requestURL(ref.String(), true)
+		next, err := redirectURL(u, location)
 		if err != nil {
 			return status, "", nil, ErrRedirect
 		}
@@ -185,6 +193,7 @@ func (t transportSet) roundTrip(ctx context.Context, guarded, read bool, method 
 		tr = t.guarded
 	} else if !read {
 		// Use a fresh connection for a write, even with an idempotency header.
+		req = req.WithContext(context.WithValue(ctx, targetKey{}, dialTarget{ctx: ctx}))
 		tr = t.oneShot
 	}
 	res, err := tr.RoundTrip(req)
@@ -224,6 +233,17 @@ type dialTarget struct {
 	addrs []netip.Addr
 }
 
+func oneShotDial(dial dialFunc) dialFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		target, ok := ctx.Value(targetKey{}).(dialTarget)
+		if !ok {
+			return nil, ErrNetwork
+		}
+		conn, err := dial(target.ctx, network, addr)
+		return bindCallConn(target.ctx, conn, err)
+	}
+}
+
 // Dial only IPs from the checked answer. The URL (and thus the Host header and
 // TLS verification name) stays unchanged. Never use an environment proxy.
 func publicDial(dial dialFunc) dialFunc {
@@ -249,7 +269,7 @@ func publicDial(dial dialFunc) dialFunc {
 				cancel()
 			}
 			if err == nil || last {
-				return conn, err
+				return bindCallConn(target.ctx, conn, err)
 			}
 			if err := target.ctx.Err(); err != nil {
 				return nil, err
@@ -259,12 +279,37 @@ func publicDial(dial dialFunc) dialFunc {
 	}
 }
 
+// Transport can finish a detached dial after RoundTrip returns. An unpooled
+// connection cannot serve another request, so close it when its call ends.
+func bindCallConn(ctx context.Context, conn net.Conn, err error) (net.Conn, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &callConn{
+		Conn: conn,
+		stop: context.AfterFunc(ctx, func() { _ = conn.Close() }),
+	}, nil
+}
+
+type callConn struct {
+	net.Conn
+	stop func() bool
+}
+
+func (c *callConn) Close() error {
+	c.stop()
+	return c.Conn.Close()
+}
+
 func networkFailure(ctx context.Context, err error) error {
 	if failure := contextFailure(ctx, err); failure != nil {
 		return failure
 	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) && (dns.IsNotFound || dns.IsTemporary) {
+		if !dns.IsNotFound {
+			observe.Fail(ctx)
+		}
 		return ErrDNS
 	}
 	return ErrNetwork

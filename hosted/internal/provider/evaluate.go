@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 )
 
@@ -35,10 +36,12 @@ func (c *Client) Evaluate(ctx context.Context, tx []byte) (map[common.RedeemerKe
 		tag, ok := redeemerTag(row.Validator.Purpose)
 		if !ok || row.Validator.Index == nil || row.Budget.Memory == nil || row.Budget.CPU == nil ||
 			*row.Budget.Memory < 0 || *row.Budget.CPU < 0 {
+			observe.Fail(ctx)
 			return nil, fmt.Errorf("%s: invalid validator budget", ogmiosOperation(method))
 		}
 		key := common.RedeemerKey{Tag: tag, Index: *row.Validator.Index}
 		if _, exists := units[key]; exists {
+			observe.Fail(ctx)
 			return nil, fmt.Errorf("%s: duplicate validator budget", ogmiosOperation(method))
 		}
 		units[key] = common.ExUnits{Memory: *row.Budget.Memory, Steps: *row.Budget.CPU}

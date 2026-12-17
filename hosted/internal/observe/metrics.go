@@ -4,6 +4,7 @@ package observe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -87,11 +88,44 @@ type Call struct {
 	index int
 	start time.Time
 	wait  atomic.Int64
+	// Providers know when an operation failed before the tool converts
+	// its error to an ordinary MCP text response.
+	outcome atomic.Int32
 }
 
 func (s *Stats) Begin(ctx context.Context, name string) (context.Context, *Call) {
-	c := &Call{stats: s, index: familyOf(name), start: time.Now()}
+	return s.BeginAt(ctx, name, time.Now())
+}
+
+func (s *Stats) BeginAt(ctx context.Context, name string, start time.Time) (context.Context, *Call) {
+	c := &Call{stats: s, index: familyOf(name), start: start}
 	return context.WithValue(ctx, callKey{}, c), c
+}
+
+// Entered includes time spent in the admission queue.
+func Entered(ctx context.Context) time.Time {
+	if c, ok := ctx.Value(callKey{}).(*Call); ok {
+		return c.start
+	}
+	return time.Now()
+}
+
+// WaitElapsed ends a normal confirmation wait, even during a provider read.
+var WaitElapsed = errors.New("confirmation wait elapsed")
+
+func Fail(ctx context.Context) {
+	if context.Cause(ctx) == WaitElapsed {
+		return
+	}
+	if c, ok := ctx.Value(callKey{}).(*Call); ok {
+		c.outcome.Store(Failure)
+	}
+}
+
+func Refuse(ctx context.Context) {
+	if c, ok := ctx.Value(callKey{}).(*Call); ok {
+		c.outcome.CompareAndSwap(OK, Refusal)
+	}
 }
 
 // Upstream measures a complete provider operation. Time in concurrent calls
@@ -104,6 +138,9 @@ func Upstream(ctx context.Context, start time.Time) {
 	}
 }
 func (c *Call) Finish(outcome int) {
+	if result := int(c.outcome.Load()); result != OK && (outcome == OK || outcome == Refusal) {
+		outcome = result
+	}
 	d := time.Since(c.start)
 	f := &c.stats.values[c.index]
 	f.calls[outcome].Add(1)
