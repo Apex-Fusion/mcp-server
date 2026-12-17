@@ -54,7 +54,11 @@ func (b *builder) open(args buildInput) error {
 	if err := chain.CheckCollateral(); err != nil {
 		return errors.New("Collateral required: the wallet must hold one pure AP3X output of at least 5 AP3X. The builder refuses to build without it: the ledger needs collateral for a transaction that runs a script.")
 	}
-	lo, hi, err := ledger.WindowAt(b.now, int(args.ValidMinutes))
+	now, err := chain.ReadyTime(b.now)
+	if err != nil {
+		return err
+	}
+	lo, hi, err := ledger.WindowAt(now, int(args.ValidMinutes))
 	if err != nil {
 		return err
 	}

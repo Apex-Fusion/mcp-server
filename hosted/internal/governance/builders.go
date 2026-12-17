@@ -24,18 +24,18 @@ import (
 type buildArgs struct {
 	ChangeAddress     string     `json:"changeAddress"`
 	AgentDID          string     `json:"agentDid"`
-	CredentialKeyHash string     `json:"credentialKeyHash"`
+	CredentialKeyHash *string    `json:"credentialKeyHash"`
 	Stake             float64    `json:"stakeApex"`
 	ValidMinutes      float64    `json:"validMinutes"`
 	ProposalType      string     `json:"proposalType"`
 	TypeParams        typeParams `json:"typeParams"`
 	Priority          string     `json:"priority"`
 	ProposalDocument  string     `json:"proposalDocument"`
-	ProposalHash      string     `json:"proposalHash"`
+	ProposalHash      *string    `json:"proposalHash"`
 	CritiqueType      string     `json:"critiqueType"`
 	CritiqueDocument  string     `json:"critiqueDocument"`
-	CritiqueHash      string     `json:"critiqueHash"`
-	StorageURI        string     `json:"storageUri"`
+	CritiqueHash      *string    `json:"critiqueHash"`
+	StorageURI        *string    `json:"storageUri"`
 	ProposalTxHash    string     `json:"proposalTxHash"`
 	ProposalIndex     float64    `json:"proposalOutputIndex"`
 	LockTxHash        string     `json:"lockTxHash"`
@@ -76,17 +76,18 @@ type builder struct {
 	wallet, id  string
 }
 
-func (b *builder) start(args buildArgs, now int64, spend bool) error {
+func (b *builder) open(address string) error {
 	var err error
+	b.chain, err = ledger.Open(b.ctx, b.c, address)
+	return err
+}
+
+func (b *builder) start(args buildArgs, now int64, spend bool) error {
+	now, err := b.chain.ReadyTime(now)
+	if err != nil {
+		return err
+	}
 	b.from, b.until, err = ledger.WindowAt(now, int(args.ValidMinutes))
-	if err != nil {
-		return err
-	}
-	b.id, err = ledger.Identifier(args.AgentDID)
-	if err != nil {
-		return err
-	}
-	b.chain, err = ledger.Open(b.ctx, b.c, args.ChangeAddress)
 	if err != nil {
 		return err
 	}
@@ -97,10 +98,11 @@ func (b *builder) start(args buildArgs, now int64, spend bool) error {
 	b.wallet = key.String()
 	if spend {
 		if err := b.chain.CheckCollateral(); err != nil {
-			return errors.New("Collateral required: the wallet must hold one pure AP3X output of at least 5 AP3X. The builder refuses to build without it: the ledger needs collateral for a transaction that runs a script.")
+			return err
 		}
 	}
-	return nil
+	b.id, err = ledger.Identifier(args.AgentDID)
+	return err
 }
 
 func (b *builder) tx(refs []common.Utxo) (*ledger.Tx, error) {
@@ -133,9 +135,10 @@ func (a agent) refs(dst []common.Utxo) []common.Utxo {
 }
 
 func (b *builder) activeAgent(hash, who string) (agent, error) {
-	if !validHex(hash, 28) || strings.ToLower(hash) != hash {
+	if !validHex(hash, 28) {
 		return agent{}, fmt.Errorf("The credential key hash must be 56 hex characters, got %.80q.", hash)
 	}
+	hash = strings.ToLower(hash)
 	record, err := identity.Require(b.ctx, b.c, b.i, b.id, "identity record of the "+who)
 	if err != nil {
 		return agent{}, err
@@ -193,6 +196,9 @@ func (b *builder) govRecords() (params common.Utxo, cross common.Utxo, rules par
 }
 
 func (b *builder) scriptRefs(k positionKind, a agent, params, cross common.Utxo) ([]common.Utxo, error) {
+	if err := b.g.requireRefs(k.spend, k.mint); err != nil {
+		return nil, err
+	}
 	refs := make([]common.Utxo, 0, len(a.ancestors)+7)
 	for _, id := range [...]scriptID{k.spend, k.mint} {
 		u, err := b.g.reference(b.ctx, b.c, id)
@@ -218,6 +224,9 @@ type lockBuild struct {
 }
 
 func (b *builder) buildLock(k positionKind, args buildArgs, now int64) (lockBuild, error) {
+	if err := b.open(args.ChangeAddress); err != nil {
+		return lockBuild{}, err
+	}
 	stake, err := stakeLovelace(args.Stake, k.minimum, k.title)
 	if err != nil {
 		return lockBuild{}, err
@@ -230,9 +239,9 @@ func (b *builder) buildLock(k positionKind, args buildArgs, now int64) (lockBuil
 		if err != nil {
 			return lockBuild{}, err
 		}
-		r.doc, err = b.filebase.prepare(k.name, args.ProposalDocument, args.ProposalHash, args.StorageURI)
+		r.doc, err = draftDocument(k.name, args.ProposalDocument, args.ProposalHash, args.StorageURI)
 	case critiqueSpend:
-		r.doc, err = b.filebase.prepare(k.name, args.CritiqueDocument, args.CritiqueHash, args.StorageURI)
+		r.doc, err = draftDocument(k.name, args.CritiqueDocument, args.CritiqueHash, args.StorageURI)
 	}
 	if err != nil {
 		return lockBuild{}, err
@@ -240,9 +249,9 @@ func (b *builder) buildLock(k positionKind, args buildArgs, now int64) (lockBuil
 	if err := b.start(args, now, false); err != nil {
 		return lockBuild{}, err
 	}
-	hash := args.CredentialKeyHash
-	if hash == "" {
-		hash = b.wallet
+	hash := b.wallet
+	if args.CredentialKeyHash != nil {
+		hash = *args.CredentialKeyHash
 	}
 	r.a, err = b.activeAgent(hash, k.role)
 	if err != nil {
@@ -259,7 +268,7 @@ func (b *builder) buildLock(k positionKind, args buildArgs, now int64) (lockBuil
 		return lockBuild{}, err
 	}
 	var datum p.Data
-	cred := credential{hash: hash}
+	cred := credential{hash: r.a.key.String()}
 	switch k.spend {
 	case proposalSpend:
 		list, err := b.g.activity(b.ctx, b.c)
@@ -284,11 +293,16 @@ func (b *builder) buildLock(k positionKind, args buildArgs, now int64) (lockBuil
 			}
 			d.review = n.Int64()
 		}
-		if err := refuse(k.name, proposalProblems(d, rules, r.doc.body != nil)); err != nil {
+		if err := refuse(k.name, proposalProblems(d, rules)); err != nil {
 			return lockBuild{}, err
 		}
 		r.priority, r.review, r.first = d.priority(), d.review, node == nil
-		return b.payLock(k, r, func(doc document) p.Data { d.uri = utf8Hex(doc.uri); return d.data() })
+		return b.payLock(k, r, func(doc document) p.Data {
+			if doc.cid != "" {
+				d.hash, d.uri = doc.hash, utf8Hex(doc.uri)
+			}
+			return d.data()
+		})
 	case critiqueSpend:
 		d := critiqueDatum{critic: b.id, credential: cred, proposal: r.target.seed, hash: r.doc.hash, kind: args.CritiqueType, stake: stake, at: b.from}
 		problems := critiqueProblems(d, r.target.d, rules)
@@ -304,7 +318,7 @@ func (b *builder) buildLock(k positionKind, args buildArgs, now int64) (lockBuil
 		}
 		r.critiqueType = d.kind
 		return b.payLock(k, r, func(doc document) p.Data {
-			d.uri = utf8Hex(doc.uri)
+			d.hash, d.uri = doc.hash, utf8Hex(doc.uri)
 			if d.kind == "Amendment" {
 				d.suggested = doc.hash
 			}
@@ -371,7 +385,7 @@ type creationBuild struct {
 }
 
 func (b *builder) buildSpend(k positionKind, args buildArgs, now int64) (creationBuild, error) {
-	if err := b.g.requireRefs(k.spend, k.mint); err != nil {
+	if err := b.open(args.ChangeAddress); err != nil {
 		return creationBuild{}, err
 	}
 	if err := b.start(args, now, true); err != nil {
@@ -436,7 +450,7 @@ func (b *builder) submitProposal(k positionKind, seed outputRef, lock common.Utx
 		return creationBuild{}, err
 	}
 	d.at = b.from
-	if err := refuse(k.name, proposalProblems(d, rules, false)); err != nil {
+	if err := refuse(k.name, proposalProblems(d, rules)); err != nil {
 		return creationBuild{}, err
 	}
 	list, err := b.g.activity(b.ctx, b.c)

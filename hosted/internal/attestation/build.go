@@ -8,11 +8,9 @@ import (
 	"math/big"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Salvionied/apollo/v2"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
-	"github.com/blinklabs-io/gouroboros/ledger/conway"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/identity"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
@@ -109,14 +107,6 @@ func payAttestation(tx *ledger.Tx, address string, amount int64, unit apollo.Uni
 }
 
 func builtOutput(b ledger.Build, address string, unit apollo.Unit) (int, int64, error) {
-	wire, err := hex.DecodeString(b.CBOR)
-	if err != nil {
-		return 0, 0, err
-	}
-	var tx conway.ConwayTransaction
-	if err := tx.UnmarshalCBOR(wire); err != nil {
-		return 0, 0, err
-	}
 	var policy common.Blake2b224
 	if err := policy.UnmarshalText([]byte(unit.PolicyId)); err != nil {
 		return 0, 0, err
@@ -125,7 +115,8 @@ func builtOutput(b ledger.Build, address string, unit apollo.Unit) (int, int64, 
 	if err != nil {
 		return 0, 0, err
 	}
-	for i, output := range tx.Outputs() {
+	for i := range b.Outputs {
+		output := &b.Outputs[i]
 		if assets := output.Assets(); assets != nil && output.Address().String() == address {
 			qty := assets.Asset(policy, name)
 			if qty != nil && qty.IsInt64() && qty.Int64() == 1 {
@@ -159,7 +150,11 @@ func (f family) attest(ctx context.Context, in attestArgs) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b.lo, b.hi, err = attestWindow(time.Now().UnixMilli(), int(in.Minutes), (*int64)(in.IssuedAt))
+	now, err := b.chain.ReadyTime(0)
+	if err != nil {
+		return "", err
+	}
+	b.lo, b.hi, err = attestWindow(now, int(in.Minutes), (*int64)(in.IssuedAt))
 	if err != nil {
 		return "", err
 	}
@@ -308,7 +303,11 @@ func (f family) beginSpend(ctx context.Context, in spendArgs) (build, *entry, er
 	if err != nil {
 		return build{}, nil, err
 	}
-	b.lo, b.hi, err = ledger.WindowAt(time.Now().UnixMilli(), int(in.Minutes))
+	now, err := b.chain.ReadyTime(0)
+	if err != nil {
+		return build{}, nil, err
+	}
+	b.lo, b.hi, err = ledger.WindowAt(now, int(in.Minutes))
 	if err != nil {
 		return build{}, nil, err
 	}

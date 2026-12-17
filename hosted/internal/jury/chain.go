@@ -134,6 +134,10 @@ func module1Collateral(utxos []common.Utxo) *common.Utxo {
 	return collateral
 }
 
+// The seed reservation is independent of the actual collateral selection.
+// The TypeScript builder leaves out the smallest pure output of at least
+// 5 AP3X even if it cannot give a legal collateral return.
+//
 // Module-1 mints from the first input in ledger order. Select the same
 // wallet inputs before the build so coin selection cannot change that seed.
 func module1Inputs(utxos []common.Utxo, need int64) []common.Utxo {

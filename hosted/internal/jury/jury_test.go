@@ -222,6 +222,18 @@ func TestJuryBuildsWithReferenceScript(t *testing.T) {
 	if err != nil || cfg.Juries[0].Hash != jury.Hash {
 		t.Fatalf("Can't verify the deployment against its references: %v", err)
 	}
+	if module1, jurors, err := cfg.ready(t.Context(), node); err != nil || !module1 || !jurors {
+		t.Fatalf("Live Module-1 and jury references are not ready: %v", err)
+	}
+	broken := slices.Clone(refs)
+	for i := range broken {
+		if broken[i].Ref == m1.Params {
+			broken[i].Datum = "d87980"
+		}
+	}
+	if module1, jurors, err := cfg.ready(t.Context(), moduleFixtureClient(t, broken, nil)); err == nil || module1 || !jurors {
+		t.Fatalf("Module-1 reported ready without its protocol datum: module1=%v jurors=%v error=%v", module1, jurors, err)
+	}
 	manifest["params"].(map[string]any)["slash"] = float64(1)
 	if _, err := juryFromManifest(manifest, source); err == nil || !strings.Contains(err.Error(), "params.slash") {
 		t.Fatalf("The listed parameters can disagree with the applied data: %v", err)

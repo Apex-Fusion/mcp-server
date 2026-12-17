@@ -87,6 +87,44 @@ func TestStakeLifecycle(t *testing.T) {
 		return b
 	}
 	args := buildRequest{ChangeAddress: wallet, DID: "did:vector:" + id, Capabilities: []string{"cap.a"}}
+	t.Run("opening collateral", func(t *testing.T) {
+		args := args
+		args.Owner = &openingOwner
+		openFrom := func(address string) (string, error) {
+			args.ChangeAddress = address
+			b, err := newBuilder(t.Context(), client, d, args, now, false)
+			if err != nil {
+				return "", err
+			}
+			return b.open(args)
+		}
+
+		noCollateral := fixtureAddress(t, common.AddressTypeKeyNone, strings.Repeat("48", 28))
+		world.add(strings.Repeat("f3", 32), 0, noCollateral, 4_000_000, "", "", "")
+		world.add(strings.Repeat("f4", 32), 0, noCollateral, 400_000_000, refsPolicy, refsName, "")
+		_, err := openFrom(noCollateral)
+		wantRefusal(t, err, "Collateral required")
+
+		single := fixtureAddress(t, common.AddressTypeKeyNone, strings.Repeat("49", 28))
+		pure := strings.Repeat("f5", 32)
+		world.add(pure, 0, single, 40_000_000, "", "", "")
+		text, err := openFrom(single)
+		tx, facts := builtStake(t, text, err)
+		if len(tx.Inputs()) != 1 || inputRef(tx.Inputs()[0]) != pure+"#0" || facts.Kept {
+			t.Fatalf("The opening must be able to spend the sole pure output: %+v", facts)
+		}
+
+		mixed := fixtureAddress(t, common.AddressTypeKeyNone, strings.Repeat("4a", 28))
+		spend := strings.Repeat("f6", 32)
+		world.add(spend, 0, mixed, 5_500_000, "", "", "")
+		world.add(strings.Repeat("f7", 32), 0, mixed, 8_000_000, "", "", "")
+		text, err = openFrom(mixed)
+		tx, facts = builtStake(t, text, err)
+		if !facts.Kept || len(tx.Inputs()) != 1 || inputRef(tx.Inputs()[0]) != spend+"#0" {
+			t.Fatal("the opening must reserve the 8 AP3X input, not the one with an unusable collateral return")
+		}
+	})
+
 	args.Owner = &authOnly
 	_, err := build(args, now, false).open(args)
 	wantRefusal(t, err, "not a declared key")

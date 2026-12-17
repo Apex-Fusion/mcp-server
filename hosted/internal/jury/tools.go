@@ -173,7 +173,7 @@ func (s juryTools) register(ctx context.Context, a juryArgs) (string, error) {
 			return "", err
 		}
 	}
-	r, err := buildJuryRegister(ctx, s.c, j, a.Change, juror, prompt, a.PromptMedia, bond, time.Now().UnixMilli(), a.Minutes)
+	r, err := buildJuryRegister(ctx, s.c, j, a.Change, juror, prompt, a.PromptMedia, bond, 0, a.Minutes)
 	if err != nil {
 		return "", err
 	}
@@ -211,7 +211,7 @@ func (s juryTools) exit(ctx context.Context, a juryArgs) (string, error) {
 	if a.Step == "request" {
 		action = jurorRequestExit
 	}
-	r, err := buildJurorAction(ctx, s.c, j, a.Change, a.Juror, action, 0, time.Now().UnixMilli(), a.Minutes)
+	r, err := buildJurorAction(ctx, s.c, j, a.Change, a.Juror, action, 0, 0, a.Minutes)
 	if err != nil {
 		return "", err
 	}
@@ -234,7 +234,7 @@ func (s juryTools) topup(ctx context.Context, a juryArgs) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	r, err := buildJurorAction(ctx, s.c, j, a.Change, a.Juror, jurorTopUp, amount, time.Now().UnixMilli(), a.Minutes)
+	r, err := buildJurorAction(ctx, s.c, j, a.Change, a.Juror, jurorTopUp, amount, 0, a.Minutes)
 	if err != nil {
 		return "", err
 	}
@@ -297,7 +297,7 @@ func (s juryTools) commit(ctx context.Context, a juryArgs) (string, error) {
 		return "", err
 	}
 	r, err := buildJuryCommit(ctx, s.c, j, voteParams{change: a.Change, juror: a.Juror, kase: a.Case, vote: a.Vote, salt: salt,
-		recordHash: recordHash, now: time.Now().UnixMilli(), minutes: a.Minutes})
+		recordHash: recordHash, minutes: a.Minutes})
 	if err != nil {
 		return "", err
 	}
@@ -336,7 +336,7 @@ func (s juryTools) reveal(ctx context.Context, a juryArgs) (string, error) {
 		return "", err
 	}
 	r, err := buildJuryReveal(ctx, s.c, j, voteParams{change: a.Change, juror: a.Juror, kase: a.Case, vote: a.Vote, salt: strings.ToLower(*a.Salt),
-		now: time.Now().UnixMilli(), minutes: a.Minutes}, preparation, withRecord)
+		minutes: a.Minutes}, preparation, withRecord)
 	if err != nil {
 		return "", err
 	}

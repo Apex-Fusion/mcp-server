@@ -15,36 +15,21 @@ import (
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/delegation"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 )
 
 const (
 	koiosPage     = 500
 	koiosRowLimit = 5_000
-	koiosMaxBytes = 16 << 20
 )
-
-var errKoiosList = errors.New("Koios returned a non-list response")
-
-type koiosList []json.RawMessage
-
-func (r *koiosList) UnmarshalJSON(raw []byte) error {
-	if len(raw) == 0 || raw[0] != '[' {
-		return errKoiosList
-	}
-	return json.Unmarshal(raw, (*[]json.RawMessage)(r))
-}
 
 func koiosRows(ctx context.Context, c *provider.Client, path string, body any) ([]json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	var rows koiosList
-	if err := c.KoiosLimited(ctx, path, body, &rows, koiosMaxBytes); err != nil {
-		if errors.Is(err, errKoiosList) {
-			route, _, _ := strings.Cut(path, "?")
-			return nil, fmt.Errorf("Koios %s: %w", route, errKoiosList)
-		}
-		return nil, err
+	var rows []json.RawMessage
+	if err := c.KoiosLimited(ctx, path, body, &rows, provider.KoiosAnswerBytes); err != nil {
+		return nil, errors.New(provider.KoiosFailure(path, err))
 	}
 	return rows, nil
 }
@@ -142,6 +127,7 @@ func credentialRows(ctx context.Context, c *provider.Client, credential string, 
 				continue
 			}
 			if row.Assets == nil {
+				observe.Fail(ctx)
 				return fmt.Errorf("Koios gave the output %s with no asset list: the answer is incomplete, so its tokens are unknown", ref)
 			}
 			if validAssets(*row.Assets) {

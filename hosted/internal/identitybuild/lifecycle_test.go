@@ -31,6 +31,13 @@ func TestIdentityRegistrationWithOnlyTheSeed(t *testing.T) {
 	}
 }
 
+func TestActorAcceptsEscapedController(t *testing.T) {
+	actor, err := actorFrom(json.RawMessage(`"\u0063ontroller"`))
+	if err != nil || actor.party {
+		t.Fatalf("Escaped controller actor = %+v, %v", actor, err)
+	}
+}
+
 func TestIdentityRecordLifecycleTransactions(t *testing.T) {
 	b, f := fixtureBuilder(t)
 	id, successor := fixtureIDs[0], fixtureIDs[1]

@@ -13,6 +13,7 @@ import (
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/identity"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
 )
@@ -46,38 +47,45 @@ func blockHeight(raw json.RawMessage) *int64 {
 }
 
 func readConfirmations(ctx context.Context, c *provider.Client, chain []Entry) (*chainConfirmations, error) {
-	var tip []struct {
-		Height json.RawMessage `json:"block_height"`
-	}
+	var tip []json.RawMessage
 	tipCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	err := c.KoiosGet(tipCtx, "tip", &tip)
 	cancel()
 	if err != nil {
-		return nil, err
+		return nil, errors.New(provider.KoiosFailure("tip", err))
 	}
-	if len(tip) == 0 {
-		return nil, errors.New("Koios tip: the answer has no block height")
+	var first struct {
+		Height json.RawMessage `json:"block_height"`
 	}
-	height := blockHeight(tip[0].Height)
+	if len(tip) != 0 {
+		_ = json.Unmarshal(tip[0], &first)
+	}
+	height := blockHeight(first.Height)
 	if height == nil {
+		observe.Fail(ctx)
 		return nil, errors.New("Koios tip: the answer has no block height")
 	}
 	refs := make([]string, len(chain))
 	for i, link := range chain {
 		refs[i] = ledger.Ref(link.UTxO)
 	}
-	var rows []struct {
-		Hash   string          `json:"tx_hash"`
-		Index  json.RawMessage `json:"tx_index"`
-		Height json.RawMessage `json:"block_height"`
-	}
+	var rows []json.RawMessage
 	infoCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := c.KoiosLimited(infoCtx, "utxo_info", map[string]any{"_utxo_refs": refs, "_extended": true}, &rows, 16<<20); err != nil {
-		return nil, err
+	const route = "utxo_info"
+	if err := c.KoiosLimited(infoCtx, route, map[string]any{"_utxo_refs": refs, "_extended": true}, &rows, provider.KoiosAnswerBytes); err != nil {
+		return nil, errors.New(provider.KoiosFailure(route, err))
 	}
 	heights := make(map[string]*int64, len(rows))
-	for _, r := range rows {
+	for _, raw := range rows {
+		var r struct {
+			Hash   string          `json:"tx_hash"`
+			Index  json.RawMessage `json:"tx_index"`
+			Height json.RawMessage `json:"block_height"`
+		}
+		if json.Unmarshal(raw, &r) != nil {
+			continue
+		}
 		// Match only a complete output reference. A height for another output of the mint does not confirm this link.
 		if ix := blockHeight(r.Index); ix != nil {
 			heights[strings.ToLower(r.Hash)+"#"+strconv.FormatInt(*ix, 10)] = blockHeight(r.Height)

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"time"
+	"sync"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
@@ -27,10 +27,25 @@ const (
 	limitTip    = "Your local signer's per-transaction limit must allow the stake plus fees."
 )
 
+var serverDeployment = sync.OnceValues(func() (*govDeployment, error) { return loadDeployment(os.Getenv) })
+
+// Ready checks the on-chain records and reference scripts needed for Module-6 builds.
+func Ready(ctx context.Context, c *provider.Client, d *deployment.Deployment) (bool, error) {
+	g, err := serverDeployment()
+	if err != nil || g == nil {
+		return false, err
+	}
+	if d == nil {
+		return false, errors.New(deployment.NotConfigured)
+	}
+	err = g.checkReady(ctx, c)
+	return err == nil, err
+}
+
 // Register validates the Module-6 environment before registering all eight
 // tools. With no GOV_* settings, the two read tools still accept 'previous'.
 func Register(tools map[string]server.Handler, c *provider.Client, d *deployment.Deployment) error {
-	g, err := loadDeployment(os.Getenv)
+	g, err := serverDeployment()
 	if err != nil {
 		return err
 	}
@@ -77,16 +92,15 @@ func buildHandler(c *provider.Client, d *deployment.Deployment, g *govDeployment
 			err = errors.New(deployment.NotConfigured)
 		} else {
 			b := builder{ctx: ctx, c: c, i: d, g: g, filebase: files}
-			now := time.Now().UnixMilli()
 			if spend {
 				var result creationBuild
-				result, err = b.buildSpend(k, args, now)
+				result, err = b.buildSpend(k, args, 0)
 				if err == nil {
 					return b.creationText(k, result)
 				}
 			} else {
 				var result lockBuild
-				result, err = b.buildLock(k, args, now)
+				result, err = b.buildLock(k, args, 0)
 				if err == nil {
 					return b.lockText(k, args.ProposalType, result)
 				}

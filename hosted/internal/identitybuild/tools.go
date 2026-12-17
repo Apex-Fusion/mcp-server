@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/identity"
@@ -98,7 +97,7 @@ func addTool[T any](r registry, name, failure string, tips []string, run func(*b
 		if err := json.Unmarshal(raw, &input); err != nil {
 			return "", err
 		}
-		b := builder{ctx: ctx, node: r.node, deployment: r.d, now: time.Now().UnixMilli()}
+		b := builder{ctx: ctx, node: r.node, deployment: r.d}
 		text, err := run(&b, input)
 		if err != nil {
 			return render.Failure(failure, err, tips...), nil

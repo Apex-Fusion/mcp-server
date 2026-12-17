@@ -82,7 +82,17 @@ type actorSpec struct {
 }
 
 func actorFrom(raw json.RawMessage) (actorSpec, error) {
-	if len(raw) == 0 || string(raw) == `"controller"` {
+	if len(raw) == 0 {
+		return actorSpec{}, nil
+	}
+	if raw[0] == '"' {
+		var label string
+		if err := json.Unmarshal(raw, &label); err != nil {
+			return actorSpec{}, err
+		}
+		if label != "controller" {
+			return actorSpec{}, errors.New(`Give actor as "controller" or name the acting party.`)
+		}
 		return actorSpec{}, nil
 	}
 	var in struct {

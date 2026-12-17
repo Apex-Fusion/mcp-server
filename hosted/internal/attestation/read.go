@@ -17,6 +17,8 @@ import (
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/identity"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 )
 
 const (
@@ -24,7 +26,6 @@ const (
 	maxPage     = 50
 	koiosPage   = 500
 	maxRows     = 5_000
-	maxPageSize = 16 << 20
 )
 
 type view struct {
@@ -153,12 +154,9 @@ func (f family) credentialPage(ctx context.Context, datumBytes string, offset, l
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var rows []json.RawMessage
-	if err := f.c.KoiosLimited(ctx, "credential_utxos?"+query.Encode(), body, &rows, maxPageSize); err != nil {
-		var bad *json.UnmarshalTypeError
-		if errors.As(err, &bad) {
-			return nil, errors.New("Koios credential_utxos: Koios returned a non-list response")
-		}
-		return nil, err
+	const route = "credential_utxos"
+	if err := f.c.KoiosLimited(ctx, route+"?"+query.Encode(), body, &rows, provider.KoiosAnswerBytes); err != nil {
+		return nil, errors.New(provider.KoiosFailure(route, err))
 	}
 	return rows, nil
 }
@@ -325,6 +323,7 @@ func (f family) matchingRows(ctx context.Context, q listQuery, rows []json.RawMe
 			continue
 		}
 		if len(row.Assets) == 0 || string(row.Assets) == "null" {
+			observe.Fail(ctx)
 			return nil, fmt.Errorf("Koios gave the output %s with no asset list: the answer is incomplete, so its tokens are unknown", ref)
 		}
 		if address != f.d.AttestationAddress {

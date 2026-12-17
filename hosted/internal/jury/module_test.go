@@ -1,8 +1,10 @@
 package jury
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -215,8 +218,14 @@ func TestModuleClaimAndChallengeMainnetScripts(t *testing.T) {
 		refs = append(refs, moduleFixtureOutput{Ref: r.ref, Address: identityAddr, Lovelace: "10000000", Datum: hex.EncodeToString(keyDatum), Assets: map[string]string{m.IdentityHash + r.id: "1"}})
 	}
 	walletInput := moduleFixtureOutput{Ref: strings.Repeat("f0", 32) + "#2", Address: wallet.Address, Lovelace: "100000000"}
-	collateral := moduleFixtureOutput{Ref: strings.Repeat("01", 32) + "#0", Address: wallet.Address, Lovelace: "5000000"}
-	c := moduleFixtureClient(t, append(slices.Clone(refs), walletInput, collateral), nil)
+	dust := moduleFixtureOutput{Ref: strings.Repeat("01", 32) + "#0", Address: wallet.Address, Lovelace: "5000001"}
+	tokenInput := walletInput
+	tokenInput.Assets = map[string]string{m.IdentityHash + auditor: "1"}
+	dustOnly := moduleFixtureClient(t, []moduleFixtureOutput{tokenInput, dust}, nil)
+	if _, err := openModuleWallet(t.Context(), dustOnly, wallet.Address); err == nil || !strings.Contains(err.Error(), "Collateral required") {
+		t.Fatalf("The wallet has no legal collateral return: %v", err)
+	}
+	c := moduleFixtureClient(t, append(slices.Clone(refs), walletInput, dust), nil)
 	hash := strings.Repeat("ab", 32)
 	uri := "vector-tx:cu8SkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	claim, err := buildModuleClaim(t.Context(), c, m, wallet, claimer, hash, uri, "certification", stake, now, nil)
@@ -235,6 +244,13 @@ func TestModuleClaimAndChallengeMainnetScripts(t *testing.T) {
 	if got := moduleInputRefs(tx.ReferenceInputs()); !slices.Equal(got, []string{claimerRef, m.CrossRefs, m.Params, m.Claim.Ref}) {
 		t.Fatalf("Claim reference inputs: %v", got)
 	}
+	back := tx.Body.TxCollateralReturn
+	if got := moduleInputRefs(tx.Collateral()); !slices.Equal(got, []string{walletInput.Ref}) || tx.Body.TxTotalCollateral != 5_000_000 ||
+		back == nil || back.Amount().Int64() != 95_000_000 {
+		t.Fatalf("The claim must keep its seed and take only 5 AP3X of collateral: %v, %d, return %v", got, tx.Body.TxTotalCollateral, back)
+	}
+	text, err := claim.result(m, "certification", uri, uri, "")
+	checkModuleStakeJSON(t, text, err, stake)
 	moduleCheckFee(t, tx, len(refs[0].Script)/2)
 
 	// Use a claim at a script address with a stake part. Keep its value and
@@ -270,6 +286,8 @@ func TestModuleClaimAndChallengeMainnetScripts(t *testing.T) {
 	if got := moduleInputRefs(tx.Collateral()); !slices.Equal(got, []string{walletInput.Ref}) {
 		t.Fatalf("Challenge collateral: %v", got)
 	}
+	text, err = challenge.result(m, "https://example.org/evidence", "https://example.org/evidence", "")
+	checkModuleStakeJSON(t, text, err, stake)
 	moduleCheckFee(t, tx, (len(refs[0].Script)+len(refs[1].Script))/2)
 }
 
@@ -338,5 +356,114 @@ func TestModuleWithdrawalMainnetFixture(t *testing.T) {
 	if signers := tx.RequiredSigners(); len(signers) != 1 || signers[0].String() != fixture.Tx.RequiredSigners[0] {
 		t.Fatalf("Wrong withdrawal signer: %v", signers)
 	}
+	if tx.Body.TxTotalCollateral != 5_000_000 || tx.Body.TxCollateralReturn != nil ||
+		!slices.Equal(moduleInputRefs(tx.Collateral()), []string{fixture.Wallet[1].Ref}) {
+		t.Fatal("The withdrawal must use exactly 5 AP3X without a collateral return")
+	}
+	text, err := b.result()
+	checkModuleStakeJSON(t, text, err, b.claim.datum.StakeAmount)
 	moduleCheckFee(t, tx, len(refs[0].Script)/2)
+}
+
+func checkModuleStakeJSON(t *testing.T, text string, err error, stake int64) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, _ := strings.Cut(text, "```json\n")
+	raw, _, _ := strings.Cut(block, "\n```")
+	var facts struct {
+		Stake string `json:"stake_lovelace"`
+	}
+	if err := json.Unmarshal([]byte(raw), &facts); err != nil || facts.Stake != strconv.FormatInt(stake, 10) {
+		t.Fatalf("Expected stake_lovelace as a decimal string: %q, %v", facts.Stake, err)
+	}
+}
+
+type moduleRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f moduleRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type juryWaitingContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (ctx juryWaitingContext) Done() <-chan struct{} {
+	select {
+	case ctx.waiting <- struct{}{}:
+	default:
+	}
+	return ctx.Context.Done()
+}
+
+func TestJuryConfigWaitAndRetry(t *testing.T) {
+	m, refs := moduleMainnetReferences(t)
+	sources := jurySources{Module1: "../../../packages/builder/test/fixtures/module1-mainnet-manifest.json"}
+	node := moduleFixtureClient(t, refs, nil)
+	base := node.HTTP.Transport
+	var calls atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	failure := errors.New("fixture transport failure")
+	node.HTTP.Transport = moduleRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if calls.Add(1) != 1 {
+			return base.RoundTrip(r)
+		}
+		close(started)
+		select {
+		case <-release:
+			return nil, failure
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	})
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	first, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var cache juryConfigCache
+	call := func(ctx context.Context) <-chan error {
+		result := make(chan error, 1)
+		go func() {
+			_, err := cache.load(ctx, node, sources, m.IdentityHash)
+			result <- err
+		}()
+		return result
+	}
+	initial := call(first)
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	cancel()
+	select {
+	case err := <-initial:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("The first waiter must be able to cancel its own wait: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("The first waiter did not leave the shared load when canceled")
+	}
+	waiting := make(chan struct{}, 1)
+	waiter := call(juryWaitingContext{Context: ctx, waiting: waiting})
+	select {
+	case <-waiting:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	close(release)
+	if err := <-waiter; !errors.Is(err, failure) || calls.Load() != 1 {
+		t.Fatalf("The canceled caller changed the shared attempt: %v (%d requests)", err, calls.Load())
+	}
+	if cfg, err := cache.load(ctx, node, sources, m.IdentityHash); err != nil || cfg == nil || cfg.Module1 == nil {
+		t.Fatalf("A failed load could not be retried: %v", err)
+	}
 }

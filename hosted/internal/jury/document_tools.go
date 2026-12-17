@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
@@ -30,15 +29,19 @@ func publishDocument(ctx context.Context, c *provider.Client, raw json.RawMessag
 	if err != nil {
 		return "", err
 	}
-	lo, hi, err := ledger.WindowAt(time.Now().UnixMilli(), int(args.Minutes))
-	if err != nil {
-		return "", err
-	}
 	chain, err := ledger.Open(ctx, c, args.Address)
 	if err != nil {
 		return "", err
 	}
 	key, err := chain.WalletKey()
+	if err != nil {
+		return "", err
+	}
+	now, err := chain.ReadyTime(0)
+	if err != nil {
+		return "", err
+	}
+	lo, hi, err := ledger.WindowAt(now, int(args.Minutes))
 	if err != nil {
 		return "", err
 	}

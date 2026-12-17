@@ -61,7 +61,7 @@ func (b *builder) open(a buildRequest) (string, error) {
 	var built builtOutput
 	var kept bool
 	plan := transactionPlan{payment: payment}
-	if rest := reserveCollateral(b.chain.Wallet, payment.Lovelace); rest != nil {
+	if rest := b.chain.ReserveCollateral(uint64(payment.Lovelace) + twoStepFeeAllowance); rest != nil {
 		chain := *b.chain
 		chain.Wallet = rest
 		built, err = b.assemble(&chain, plan, nil)
@@ -71,6 +71,9 @@ func (b *builder) open(a buildRequest) (string, error) {
 		built, err = b.assemble(b.chain, plan, nil)
 		if err != nil {
 			return "", err
+		}
+		if !b.chain.HasCollateralAfter(built.Build) {
+			return "", errors.New("Collateral required: the opening would leave no usable pure AP3X output for step 2. Keep a separate 5 AP3X output. Nothing was built.")
 		}
 	}
 	others, more := shownOpenings(held.openings, record)

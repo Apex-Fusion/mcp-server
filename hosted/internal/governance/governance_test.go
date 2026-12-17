@@ -1,7 +1,6 @@
 package governance
 
 import (
-	"context"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -57,7 +56,7 @@ func TestProposalTokenAndDatumMatchChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if problems := proposalProblems(d, params, false); len(problems) != 0 {
+	if problems := proposalProblems(d, params); len(problems) != 0 {
 		t.Fatalf("live proposal refused: %v", problems)
 	}
 	if d.state != "Open" || d.kind.name != "GeneralSuggestion" || d.stake != 25_000_000 {
@@ -67,7 +66,7 @@ func TestProposalTokenAndDatumMatchChain(t *testing.T) {
 		t.Fatalf("changed proposal bytes: %x (%v)", roundTrip, err)
 	}
 	d.emergency = true
-	if got := strings.Join(proposalProblems(d, params, false), " / "); !strings.Contains(got, "an Emergency proposal must be a ParameterChange or a ProtocolUpgrade") || !strings.Contains(got, "125.000000 AP3X") {
+	if got := strings.Join(proposalProblems(d, params), " / "); !strings.Contains(got, "an Emergency proposal must be a ParameterChange or a ProtocolUpgrade") || !strings.Contains(got, "125.000000 AP3X") {
 		t.Fatalf("wrong emergency refusal: %s", got)
 	}
 }
@@ -167,15 +166,12 @@ func TestDocumentPublicationCommitsCanonicalBodyAndCID(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: headers, Body: http.NoBody}, nil
 	})}}
 	input := `{"b":"\uD83d\uDE00\/\u005c","10":2,"a":"\u003c>&","2":1,"z":-0,"lone":"\uD800","f":1e1000,"\u006e":1,"n":0.00000010}`
-	d, err := files.prepare("proposal", input, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	published, err := files.publish(context.Background(), "proposal", d)
+	published, err := files.publish(t.Context(), "proposal", document{upload: input})
 	if err != nil || published.uri != "ipfs://bafytest" || methods != "PUT HEAD " {
 		t.Fatalf("document publication: %+v, %v, %s", published, err, methods)
 	}
-	if _, err := files.prepare("proposal", strings.Repeat("[", maxDocumentDepth+1)+"null"+strings.Repeat("]", maxDocumentDepth+1), "", ""); err == nil {
+	deep := strings.Repeat("[", maxDocumentDepth+1) + "null" + strings.Repeat("]", maxDocumentDepth+1)
+	if _, err := files.publish(t.Context(), "proposal", document{upload: deep}); err == nil || methods != "PUT HEAD " {
 		t.Fatal("deep document could reach Filebase")
 	}
 }

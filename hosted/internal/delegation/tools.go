@@ -27,10 +27,10 @@ func Register(tools map[string]server.Handler, c *provider.Client, d *deployment
 	tools["vector_build_delegation_delegate"] = handler(d, "build delegation", []string{
 		profileTip, "The delegate key must be listed with the delegation purpose in the delegate record and unused by other live delegations; one agent holds at most one live delegation per listed key", fundsTip,
 	}, func(ctx context.Context, a delegateArgs) (string, error) {
-		return buildDelegate(ctx, c, d, a, time.Now().UnixMilli())
+		return buildDelegate(ctx, c, d, a, 0)
 	})
 	tools["vector_build_delegation_undelegate"] = handler(d, "build undelegation", []string{profileTip, fundsTip}, func(ctx context.Context, a undelegateArgs) (string, error) {
-		return buildUndelegate(ctx, c, d, a, time.Now().UnixMilli())
+		return buildUndelegate(ctx, c, d, a, 0)
 	})
 	tools["vector_get_delegation"] = handler(d, "read the delegation", []string{readTip, retryTip}, limitedRead(func(ctx context.Context, a getArgs) (string, error) {
 		return getText(ctx, NewReadSession(c, d), strings.ToLower(a.Delegation))

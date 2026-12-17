@@ -101,7 +101,7 @@ func (a delegateArgs) delegatorInput() (Delegator, string, error) {
 	}
 	signer := "controller"
 	if a.DelegatorSigner != nil {
-		s := strings.TrimSpace(*a.DelegatorSigner)
+		s := ledger.Trim(*a.DelegatorSigner)
 		if !strings.EqualFold(s, "controller") {
 			if !fixedHex(s, 28) && !fixedHex(s, 32) {
 				return unset, "", errors.New("delegator_signer must be 'controller', a key hash (56 hex) or an Ed25519 public key (64 hex).")
@@ -238,10 +238,6 @@ func openBuild(ctx context.Context, c *provider.Client, d *deployment.Deployment
 	if d.DelegationRef == "" {
 		return nil, wallet, 0, 0, fmt.Errorf("%s is not set: it names the UTxO that holds the delegation reference script, a value published with the deployment.", refEnv)
 	}
-	lo, hi, err := ledger.WindowAt(now, int(a.ValidMinutes))
-	if err != nil {
-		return nil, wallet, 0, 0, err
-	}
 	chain, err := ledger.Open(ctx, c, a.ChangeAddress)
 	if err != nil {
 		return nil, wallet, 0, 0, err
@@ -251,6 +247,14 @@ func openBuild(ctx context.Context, c *provider.Client, d *deployment.Deployment
 		return nil, wallet, 0, 0, err
 	}
 	if err := chain.CheckCollateral(); err != nil {
+		return nil, wallet, 0, 0, err
+	}
+	now, err = chain.ReadyTime(now)
+	if err != nil {
+		return nil, wallet, 0, 0, err
+	}
+	lo, hi, err := ledger.WindowAt(now, int(a.ValidMinutes))
+	if err != nil {
 		return nil, wallet, 0, 0, err
 	}
 	return chain, wallet, lo, hi, nil

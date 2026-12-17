@@ -1,19 +1,30 @@
 package vault
 
 import (
+	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"math/big"
+	"net/http"
+	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/delegation"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/identity"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/marketplace"
 	p "github.com/Apex-Fusion/mcp-server/hosted/internal/plutus"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/server"
 	"github.com/Salvionied/apollo/v2/backend"
+	"github.com/blinklabs-io/gouroboros/ledger/conway"
 	"github.com/blinklabs-io/plutigo/data"
 )
 
@@ -67,6 +78,172 @@ func TestVaultLimitsAtPeriodBoundary(t *testing.T) {
 	if _, err := openLovelace(1.0050001); err == nil {
 		t.Fatal("The vault amount must not be rounded to a whole lovelace")
 	}
+}
+
+type payClockTransport func(*http.Request) (*http.Response, error)
+
+func (f payClockTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestVaultPayWindowAfterWalletAndChainStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			wallet      = "addr1v9sfe4ce98gk3gxp90m050t8g0537cpxcmys92789r5tnwqx3kay9"
+			walletDelay = 75 * time.Second
+			startDelay  = 2 * time.Second
+			period      = 86_400_000
+		)
+		entered := time.Now().UTC().Truncate(time.Second)
+		start := entered.Add(-time.Hour)
+		// The lower bound, not the current time or upper bound, starts a new period.
+		// The clock reply moves the lower bound from before the boundary to exactly on it.
+		end := entered.Add(walletDelay + startDelay - time.Minute).UnixMilli()
+		wantUntil := end + 120_000
+		vaultTX, advertTX, scriptTX := strings.Repeat("10", 32), strings.Repeat("20", 32), strings.Repeat("30", 32)
+		d, err := deployment.Load(func(name string) string {
+			return map[string]string{
+				"VECTOR_IDENTITY_LEGACY_ROOT":    strings.Repeat("2a", 32),
+				"VECTOR_IDENTITY_CONFIG_SEED":    strings.Repeat("5d", 32) + "#2",
+				"VECTOR_IDENTITY_VAULT_REF_UTXO": scriptTX + "#0",
+			}[name]
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, agent := strings.Repeat("dd", 32), strings.Repeat("de", 32)
+		public := strings.Repeat("b1", 32)
+		owner := delegation.Delegator{Type: "PrincipalKey", Hash: strings.Repeat("ab", 28)}
+		hexDatum := func(raw []byte, err error) string {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return hex.EncodeToString(raw)
+		}
+		live := datum{kind: liveKind, owner: owner, delegation: id, periodStart: end - period, spent: big.NewInt(7_000_000)}
+		action := p.Bytes(hex.EncodeToString([]byte(delegation.HireAction)))
+		resource := p.Bytes(hex.EncodeToString([]byte(delegation.EscrowResource(d.EscrowHash))))
+		limit := p.Constr(0, p.Int(4_000_000), p.Int(10_000_000), p.Int(period))
+		grant := hexDatum(p.Encode(p.Constr(0, delegation.DelegatorData(owner), p.Option(nil), p.Bytes(agent), p.Bytes(identity.KeyHash(public)),
+			p.List(action), p.List(resource), p.Int(start.UnixMilli()), p.Int(wantUntil+period), p.Int(1), p.Int(0), p.Option(nil), p.Option(limit))))
+		record := hexDatum(identity.Encode(identity.Record{
+			Controller: public, Status: identity.Status{Type: "Active"}, Lineage: identity.Lineage{Type: "Root"},
+			Keys:    []identity.Key{{KeyType: "Ed25519", Key: public, Purposes: identity.PurposeDelegation}},
+			Parties: []identity.Party{{Role: "Accountable", Signer: identity.Signer{Type: "ControllerSet"}}},
+		}))
+		advert := hexDatum(marketplace.EncodeAdvert(marketplace.Advert{
+			Status: "Active", AgentID: agent, Supplier: strings.Repeat("cd", 28), Capability: "demo.answer.v1", Endpoint: "https://supplier.example",
+			DetailHash: strings.Repeat("00", 32), Price: 2_000_000, BuyerBond: 1_000_000, SupplierBond: 1_000_000, MaxProcessingMS: 25_000,
+		}))
+		row := func(hash, address string, amount int64, wire string) map[string]any {
+			out := map[string]any{"txId": hash, "outputIndex": 0, "address": address, "value": map[string]any{"lovelace": amount}}
+			if wire != "" {
+				out["datum"] = wire
+			}
+			return out
+		}
+		vaultOut := row(vaultTX, d.VaultAddress, 20_000_000, hexDatum(live.encode()))
+		grantOut := row(strings.Repeat("40", 32), d.DelegationAddress, 3_000_000, grant)
+		grantOut["value"].(map[string]any)[d.DelegationHash] = map[string]int{id: 1}
+		recordOut := row(strings.Repeat("50", 32), d.IdentityAddress, 10_000_000, record)
+		recordOut["value"].(map[string]any)[d.IdentityHash] = map[string]int{agent: 1}
+		scriptOut := row(scriptTX, wallet, 30_000_000, "")
+		scriptOut["script"] = map[string]string{"language": "plutus:v3", "cbor": hex.EncodeToString(d.VaultScript)}
+		addresses := map[string][]any{
+			wallet:              {row(strings.Repeat("aa", 32), wallet, 20_000_000, ""), row(strings.Repeat("bb", 32), wallet, 5_000_000, "")},
+			d.DelegationAddress: {grantOut}, d.IdentityAddress: {recordOut},
+		}
+		refs := map[string][]any{
+			vaultTX: {vaultOut}, advertTX: {row(advertTX, d.AdvertAddress, 2_000_000, advert)}, scriptTX: {scriptOut},
+		}
+		raw, err := os.ReadFile("../../../packages/builder/test/fixtures/protocol-params.fixture.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fixture struct{ CostModels json.RawMessage }
+		if err := json.Unmarshal(raw, &fixture); err != nil {
+			t.Fatal(err)
+		}
+		params := map[string]any{
+			"version":           map[string]int{"major": 10, "minor": 0},
+			"minFeeCoefficient": 45, "minFeeConstant": 156253, "maxTransactionSize": 16384, "maxValueSize": 5000,
+			"stakeCredentialDeposit": 500000000, "stakePoolDeposit": 5000000000000,
+			"minUtxoDepositCoefficient": 4310, "collateralPercentage": 150, "maxCollateralInputs": 3,
+			"scriptExecutionPrices":           map[string]float64{"memory": 0.0577, "cpu": 0.0000721},
+			"maxExecutionUnitsPerTransaction": map[string]int64{"memory": 16_000_000, "cpu": 10_000_000_000},
+			"plutusCostModels":                fixture.CostModels,
+		}
+		transport := payClockTransport(func(req *http.Request) (*http.Response, error) {
+			defer req.Body.Close()
+			if req.URL.Path == "/api/v1/asset_utxos" {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("[]"))}, nil
+			}
+			var call struct {
+				Method string
+				Params struct {
+					Addresses []string
+					Refs      []struct{ Transaction struct{ ID string } } `json:"outputReferences"`
+				}
+			}
+			if err := json.NewDecoder(req.Body).Decode(&call); err != nil {
+				return nil, err
+			}
+			var result any
+			switch call.Method {
+			case "queryLedgerState/protocolParameters":
+				result = params
+			case "queryNetwork/startTime":
+				time.Sleep(startDelay)
+				result = start.Format(time.RFC3339)
+			case "queryLedgerState/utxo":
+				if len(call.Params.Addresses) == 1 {
+					if call.Params.Addresses[0] == wallet {
+						time.Sleep(walletDelay)
+					}
+					result = addresses[call.Params.Addresses[0]]
+				} else if len(call.Params.Refs) == 1 {
+					result = refs[call.Params.Refs[0].Transaction.ID]
+				}
+			case "evaluateTransaction":
+				// The vault output is the first input in ledger order.
+				result = json.RawMessage(`[{"validator":{"purpose":"spend","index":0},"budget":{"memory":1000000,"cpu":100000000}}]`)
+			default:
+				return nil, fmt.Errorf("unexpected fixture RPC %q", call.Method)
+			}
+			wire, err := json.Marshal(map[string]any{"result": result})
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(wire))}, err
+		})
+		client := &provider.Client{HTTP: &http.Client{Transport: transport}, OgmiosURL: "https://fixture.invalid/node", KoiosURL: "https://fixture.invalid"}
+		tools := make(map[string]server.Handler)
+		Register(tools, client, d)
+		args := fmt.Sprintf(`{"changeAddress":%q,"vault_ref":%q,"advert_ref":%q,"payload":"test","valid_minutes":1,"ledger_decides":true}`,
+			wallet, vaultTX+"#0", advertTX+"#0")
+		text, err := tools["vector_build_vault_pay"](t.Context(), json.RawMessage(args))
+		_, cbor, ok := strings.Cut(text, "**Unsigned TX CBOR:**\n```\n")
+		if err != nil || !ok {
+			t.Fatalf("Vault Pay after slow reads = %s, %v", text, err)
+		}
+		cbor, _, _ = strings.Cut(cbor, "\n")
+		wire, err := hex.DecodeString(cbor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := conway.NewConwayTransactionFromCbor(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tx.Body.ValidityIntervalStart() != uint64((end-start.UnixMilli())/1000) ||
+			tx.Body.TTL() != uint64((wantUntil-start.UnixMilli())/1000) {
+			t.Fatalf("Incorrect one-minute window: %d to %d", tx.Body.ValidityIntervalStart(), tx.Body.TTL())
+		}
+		outs := tx.Outputs()
+		if len(outs) < 2 || outs[1].Datum() == nil {
+			t.Fatal("Missing continuation datum")
+		}
+		next, err := datumOf(outs[1].Datum().Data)
+		if err != nil || next.periodStart != wantUntil || next.spent.Cmp(outs[0].Amount()) != 0 {
+			t.Fatalf("The payment must start a new period at the validity upper bound: %+v, %v", next, err)
+		}
+	})
 }
 
 func TestVaultEscrowRefundAndCoinFloor(t *testing.T) {

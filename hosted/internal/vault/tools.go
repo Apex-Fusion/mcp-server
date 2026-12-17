@@ -22,18 +22,20 @@ const (
 
 // Register adds the three unsigned builders and the read-only vault tool.
 func Register(tools map[string]server.Handler, c *provider.Client, d *deployment.Deployment) {
-	tools["vector_build_vault_open"] = tool(c, d, buildOpen, func(err error) string {
+	tools["vector_build_vault_open"] = buildTool(c, d, buildOpen, func(err error) string {
 		return render.Failure("build vault opening", err,
 			"The owner must be the delegation's delegator; the delegation needs a value limit and must cover marketplace.hire.v1 on the escrow script",
 			"The wallet needs the amount plus about 1 AP3X for the fee")
 	})
-	tools["vector_build_vault_pay"] = tool(c, d, buildPay, payFailure)
-	tools["vector_build_vault_close"] = tool(c, d, buildClose, func(err error) string {
+	tools["vector_build_vault_pay"] = buildTool(c, d, buildPay, payFailure)
+	tools["vector_build_vault_close"] = buildTool(c, d, buildClose, func(err error) string {
 		return render.Failure("build vault close", err,
 			"Only the owner can close a vault: its principal key, or the agent owner's controller key",
 			collateralTip)
 	})
-	tools["vector_get_vault"] = tool(c, d, getVault, func(err error) string {
+	tools["vector_get_vault"] = tool(func(ctx context.Context, a getArgs) (string, error) {
+		return getVault(ctx, c, d, a, time.Now().UnixMilli())
+	}, func(err error) string {
 		return render.Failure("read the vault", err,
 			"The server needs the identity deployment values (VECTOR_IDENTITY_*) and a node and Koios that it can reach",
 			"The node or Koios may be unreachable; retry in a minute",
@@ -41,13 +43,19 @@ func Register(tools map[string]server.Handler, c *provider.Client, d *deployment
 	})
 }
 
-func tool[T any](c *provider.Client, d *deployment.Deployment, run func(context.Context, *provider.Client, *deployment.Deployment, T, int64) (string, error), fail func(error) string) server.Handler {
+func buildTool[T any](c *provider.Client, d *deployment.Deployment, run func(context.Context, *provider.Client, *deployment.Deployment, T, int64) (string, error), fail func(error) string) server.Handler {
+	return tool(func(ctx context.Context, a T) (string, error) {
+		return run(ctx, c, d, a, 0)
+	}, fail)
+}
+
+func tool[T any](run func(context.Context, T) (string, error), fail func(error) string) server.Handler {
 	return func(ctx context.Context, raw json.RawMessage) (string, error) {
 		var a T
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return "", err
 		}
-		text, err := run(ctx, c, d, a, time.Now().UnixMilli())
+		text, err := run(ctx, a)
 		if err != nil {
 			return fail(err), nil
 		}

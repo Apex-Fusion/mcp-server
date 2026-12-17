@@ -54,10 +54,6 @@ func newBuilder(ctx context.Context, c *provider.Client, d *deployment.Deploymen
 	if err := assertRegistry(d); err != nil {
 		return nil, err
 	}
-	lo, hi, err := ledger.WindowAt(now, a.ValidMinutes)
-	if err != nil {
-		return nil, err
-	}
 	var amount int64
 	if a.Amount != nil {
 		amount, err = toLovelace(*a.Amount)
@@ -78,6 +74,9 @@ func newBuilder(ctx context.Context, c *provider.Client, d *deployment.Deploymen
 	if err != nil {
 		return nil, err
 	}
+	if err := chain.CheckCollateral(); err != nil {
+		return nil, err
+	}
 	refs, err := readModuleReferences(ctx, c)
 	if err != nil {
 		return nil, err
@@ -96,6 +95,14 @@ func newBuilder(ctx context.Context, c *provider.Client, d *deployment.Deploymen
 		if err != nil {
 			return nil, err
 		}
+	}
+	now, err = chain.ReadyTime(now)
+	if err != nil {
+		return nil, err
+	}
+	lo, hi, err := ledger.WindowAt(now, a.ValidMinutes)
+	if err != nil {
+		return nil, err
 	}
 	return &builder{ctx: ctx, chain: chain, records: records, refs: refs, window: window{lo, hi}, now: now, amount: amount, id: id, did: "did:vector:" + id, wallet: key.String()}, nil
 }
@@ -147,9 +154,6 @@ func stakePayment(d stakeDatum, lovelace int64, name []byte) (*apollo.Payment, e
 
 func (b *builder) assemble(chain *ledger.Chain, plan transactionPlan, token []byte) (builtOutput, error) {
 	if plan.input != nil {
-		if err := chain.CheckCollateral(); err != nil {
-			return builtOutput{}, err
-		}
 		refs := make([]common.Utxo, 0, 3+len(b.records))
 		refs = append(refs, b.refs.script, b.refs.params, b.refs.cross)
 		for _, record := range b.records {
@@ -273,31 +277,4 @@ func assertMeansForStake(chain *ledger.Chain, opening, stake int64) error {
 		return fmt.Errorf("The wallet can spend %s%s; a stake needs %s: the opening output of %s, the stake of %s and about %s of fees for the two steps. Nothing was built.", ada(spendable), besides, ada(needed), ada(opening), ada(stake), ada(twoStepFeeAllowance))
 	}
 	return nil
-}
-
-// The opening does not need collateral itself. Exclude the smallest suitable
-// output when the rest may still pay the opening, fee and change.
-func reserveCollateral(wallet []common.Utxo, lock int64) []common.Utxo {
-	const minCollateral = 5_000_000
-	const minFeeAndChange = 1_500_000
-	var total, smallest int64
-	var reserved int
-	for i, u := range wallet {
-		amount := u.Output.Amount().Int64() // Already checked by assertMeansForStake.
-		total += amount
-		if u.Output.Assets() == nil && amount >= minCollateral && (smallest == 0 || amount < smallest) {
-			smallest, reserved = amount, i
-		}
-	}
-	if smallest == 0 || total-smallest < lock+minFeeAndChange {
-		return nil
-	}
-	without := make([]common.Utxo, 0, len(wallet)-1)
-	chosen := wallet[reserved].Id
-	for _, u := range wallet {
-		if u.Id.Id() != chosen.Id() || u.Id.Index() != chosen.Index() {
-			without = append(without, u)
-		}
-	}
-	return without
 }

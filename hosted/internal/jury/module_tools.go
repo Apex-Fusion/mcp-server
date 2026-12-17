@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
@@ -123,10 +122,15 @@ func (s moduleTools) claim(ctx context.Context, raw json.RawMessage) (string, er
 	if err != nil {
 		return "", err
 	}
-	b, err := buildModuleClaim(ctx, s.c, m, args.moduleWalletInput, agent, hash, uri, args.Type, stake, time.Now().UnixMilli(), args.ChallengeWindow)
+	b, err := buildModuleClaim(ctx, s.c, m, args.moduleWalletInput, agent, hash, uri, args.Type, stake, 0, args.ChallengeWindow)
 	if err != nil {
 		return "", err
 	}
+	return b.result(m, args.Type, args.URI, uri, fromURI)
+}
+
+func (b moduleClaimBuild) result(m Module1Deployment, typ, displayURI, uri, fromURI string) (string, error) {
+	hash, stake := b.datum.ClaimHash, b.datum.StakeAmount
 	out := fmt.Sprintf("%s#%d", b.Hash, b.output)
 	did := "did:vector:" + b.datum.ClaimerDID
 	deadline := b.datum.SubmittedAt + b.datum.ChallengeWindow
@@ -134,12 +138,12 @@ func (s moduleTools) claim(ctx context.Context, raw json.RawMessage) (string, er
 		{"Claim token", fmt.Sprintf("%s (from the seed %s: if that output is spent first, build again)", b.token, b.seed)},
 		{"Claim output", fmt.Sprintf("%s at %s, %s (the stake)", out, m.Claim.Address, ada(stake))},
 		{"Claimer", did},
-		{"Claim document", fmt.Sprintf("%s, hash %s%s", render.Cell(args.URI, 300), hash, fromURI)},
-		{"Claim type", render.Cell(args.Type, 64)},
+		{"Claim document", fmt.Sprintf("%s, hash %s%s", render.Cell(displayURI, 300), hash, fromURI)},
+		{"Claim type", render.Cell(typ, 64)},
 		{"Challenge window", fmt.Sprintf("%d min, from %s to %s", moduleWindowMinutes(b.datum.ChallengeWindow), render.ISO(b.datum.SubmittedAt), render.ISO(deadline))},
 	}, map[string]any{
 		"claim_token": b.token, "claim_utxo": out, "claimer_did": did, "claim_hash": hash, "claim_uri": uri,
-		"claim_type": args.Type, "stake_lovelace": stake, "submitted_at": b.datum.SubmittedAt, "challenge_window_ms": b.datum.ChallengeWindow,
+		"claim_type": typ, "stake_lovelace": units(stake), "submitted_at": b.datum.SubmittedAt, "challenge_window_ms": b.datum.ChallengeWindow,
 		"challenge_deadline": deadline, "seed": b.seed, "default_window_ms": defaultChallengeWindow(m),
 	}, fmt.Sprintf("Anybody can challenge the claim until %s (vector_build_module1_challenge). Without a challenge, the claimer can withdraw the stake after that time (vector_build_module1_withdraw_claim).", render.ISO(deadline)))
 }
@@ -182,10 +186,15 @@ func (s moduleTools) challenge(ctx context.Context, raw json.RawMessage) (string
 	if err != nil {
 		return "", err
 	}
-	b, err := buildModuleChallenge(ctx, s.c, m, args.moduleWalletInput, agent, name, hash, uri, stake, resolution, time.Now().UnixMilli())
+	b, err := buildModuleChallenge(ctx, s.c, m, args.moduleWalletInput, agent, name, hash, uri, stake, resolution, 0)
 	if err != nil {
 		return "", err
 	}
+	return b.result(m, args.URI, uri, fromURI)
+}
+
+func (b moduleChallengeBuild) result(m Module1Deployment, displayURI, uri, fromURI string) (string, error) {
+	hash, stake, resolution := b.datum.EvidenceHash, b.datum.StakeAmount, b.datum.ResolutionDeadline
 	out := fmt.Sprintf("%s#%d", b.Hash, b.output)
 	claimOut := fmt.Sprintf("%s#%d", b.Hash, b.claimOutput)
 	claimer := "did:vector:" + b.claim.datum.ClaimerDID
@@ -201,12 +210,12 @@ func (s moduleTools) challenge(ctx context.Context, raw json.RawMessage) (string
 		{"Challenge output", fmt.Sprintf("%s at %s, %s (the stake), state PendingOracle", out, m.Challenge.Address, ada(stake))},
 		{"Claim", fmt.Sprintf("%s of %s, stake %s: %s is spent into %s (state Challenged)", b.claim.token, claimer, ada(b.claim.datum.StakeAmount), b.datum.ClaimRef, claimOut)},
 		{"Auditor", auditor},
-		{"Evidence document", fmt.Sprintf("%s, hash %s%s", render.Cell(args.URI, 300), hash, fromURI)},
+		{"Evidence document", fmt.Sprintf("%s, hash %s%s", render.Cell(displayURI, 300), hash, fromURI)},
 		{"Resolution deadline", fmt.Sprintf("%g h after %s: %s", math.Round(float64(resolution)/36_000)/100, render.ISO(b.datum.ChallengedAt), render.ISO(deadline))},
 	}, map[string]any{
 		"challenge_token": b.token, "challenge_utxo": out, "claim_token": b.claim.token, "claim_input": b.datum.ClaimRef,
 		"claim_utxo": claimOut, "claimer_did": claimer, "auditor_did": auditor, "evidence_hash": hash, "evidence_uri": uri,
-		"stake_lovelace": stake, "challenged_at": b.datum.ChallengedAt, "resolution_deadline_ms": resolution, "deadline": deadline, "seed": b.seed, "jury_time_warning": short,
+		"stake_lovelace": units(stake), "challenged_at": b.datum.ChallengedAt, "resolution_deadline_ms": resolution, "deadline": deadline, "seed": b.seed, "jury_time_warning": short,
 	}, note)
 }
 
@@ -226,10 +235,14 @@ func (s moduleTools) withdraw(ctx context.Context, raw json.RawMessage) (string,
 	if err != nil {
 		return "", err
 	}
-	b, err := buildModuleWithdrawal(ctx, s.c, m, args.moduleWalletInput, name, time.Now().UnixMilli())
+	b, err := buildModuleWithdrawal(ctx, s.c, m, args.moduleWalletInput, name, 0)
 	if err != nil {
 		return "", err
 	}
+	return b.result()
+}
+
+func (b moduleWithdrawal) result() (string, error) {
 	claim := b.claim.datum
 	claimer := "did:vector:" + claim.ClaimerDID
 	input := ledger.Ref(b.claim.utxo)
@@ -240,7 +253,7 @@ func (s moduleTools) withdraw(ctx context.Context, raw json.RawMessage) (string,
 		{"Payout", fmt.Sprintf("%s, %s to your wallet (exactly the stake)", payout, ada(claim.StakeAmount))},
 		{"Challenge window", fmt.Sprintf("%d min, from %s; it ended at %s", moduleWindowMinutes(claim.ChallengeWindow), render.ISO(claim.SubmittedAt), render.ISO(deadline))},
 	}, map[string]any{
-		"claim_token": b.claim.token, "claim_input": input, "payout_utxo": payout, "claimer_did": claimer, "stake_lovelace": claim.StakeAmount,
+		"claim_token": b.claim.token, "claim_input": input, "payout_utxo": payout, "claimer_did": claimer, "stake_lovelace": units(claim.StakeAmount),
 		"submitted_at": claim.SubmittedAt, "challenge_window_ms": claim.ChallengeWindow, "challenge_deadline": deadline,
 	}, "The transaction is valid only after the challenge window, which has ended. Submit it before the end of its validity.")
 }

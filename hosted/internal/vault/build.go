@@ -29,6 +29,14 @@ type buildArgs struct {
 	Minutes int    `json:"valid_minutes"`
 }
 
+func (a buildArgs) window(chain *ledger.Chain, now int64) (int64, int64, error) {
+	now, err := chain.ReadyTime(now)
+	if err != nil {
+		return 0, 0, err
+	}
+	return ledger.WindowAt(now, a.Minutes)
+}
+
 type openArgs struct {
 	buildArgs
 	Delegation        string  `json:"delegation"`
@@ -114,7 +122,7 @@ func buildOpen(ctx context.Context, c *provider.Client, d *deployment.Deployment
 	if owner.Type == "PrincipalKey" && owner.Hash == "" {
 		owner.Hash = walletKey
 	}
-	lo, hi, err := ledger.WindowAt(now, a.Minutes)
+	lo, hi, err := a.window(chain, now)
 	if err != nil {
 		return "", err
 	}
@@ -236,7 +244,7 @@ func buildPay(ctx context.Context, c *provider.Client, d *deployment.Deployment,
 	if err := collateral(chain); err != nil {
 		return "", err
 	}
-	lo, hi, err := ledger.WindowAt(now, a.Minutes)
+	lo, hi, err := a.window(chain, now)
 	if err != nil {
 		return "", err
 	}
@@ -404,7 +412,7 @@ func buildClose(ctx context.Context, c *provider.Client, d *deployment.Deploymen
 	if err := collateral(chain); err != nil {
 		return "", err
 	}
-	lo, hi, err := ledger.WindowAt(now, a.Minutes)
+	lo, hi, err := a.window(chain, now)
 	if err != nil {
 		return "", err
 	}

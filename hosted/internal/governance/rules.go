@@ -128,12 +128,12 @@ func proposalTypeProblem(t proposalType, params parameters) string {
 	return ""
 }
 
-func proposalProblems(d proposalDatum, params parameters, documentPending bool) []string {
+func proposalProblems(d proposalDatum, params parameters) []string {
 	var problems []string
 	if len(d.hash) != 64 {
 		problems = append(problems, "proposal_hash is not 32 bytes")
 	}
-	if d.uri == "" && !documentPending {
+	if d.uri == "" {
 		problems = append(problems, "storage_uri is empty")
 	}
 	if problem := proposalTypeProblem(d.kind, params); problem != "" {

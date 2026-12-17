@@ -178,11 +178,15 @@ func (g *govDeployment) requireRefs(ids ...scriptID) error {
 }
 
 func (g *govDeployment) reference(ctx context.Context, c *provider.Client, id scriptID) (common.Utxo, error) {
-	ref, name, variable := g.refs[id], scriptNames[id], govRefEnv[id]
-	utxos, err := c.ByRef(ctx, []string{ref})
+	utxos, err := c.ByRef(ctx, []string{g.refs[id]})
 	if err != nil {
 		return common.Utxo{}, err
 	}
+	return g.matchReference(id, utxos)
+}
+
+func (g *govDeployment) matchReference(id scriptID, utxos []common.Utxo) (common.Utxo, error) {
+	ref, name, variable := g.refs[id], scriptNames[id], govRefEnv[id]
 	for _, u := range utxos {
 		if ledger.Ref(u) != ref {
 			continue
@@ -197,4 +201,28 @@ func (g *govDeployment) reference(ctx context.Context, c *provider.Client, id sc
 		return u, nil
 	}
 	return common.Utxo{}, fmt.Errorf("The %s reference script %s (%s) is not an unspent output on the node.", name, ref, variable)
+}
+
+func (g *govDeployment) checkReady(ctx context.Context, c *provider.Client) error {
+	for i := range g.refs {
+		if err := g.requireRefs(scriptID(i)); err != nil {
+			return err
+		}
+	}
+	if _, _, err := g.findParams(ctx, c); err != nil {
+		return err
+	}
+	if _, err := g.findCrossRefs(ctx, c); err != nil {
+		return err
+	}
+	outputs, err := c.ByRef(ctx, g.refs[:])
+	if err != nil {
+		return err
+	}
+	for i := range g.refs {
+		if _, err := g.matchReference(scriptID(i), outputs); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
@@ -57,7 +56,7 @@ func Register(tools map[string]server.Handler, c *provider.Client, d *deployment
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return render.Failure(tool.operation, err, tool.tips...), nil
 			}
-			b, err := newBuilder(ctx, c, d, a, time.Now().UnixMilli(), tool.exit)
+			b, err := newBuilder(ctx, c, d, a, 0, tool.exit)
 			if err == nil {
 				var text string
 				text, err = tool.run(b, a)

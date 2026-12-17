@@ -13,6 +13,7 @@ import (
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
 )
@@ -68,9 +69,14 @@ func openModuleWallet(ctx context.Context, c *provider.Client, address string) (
 	if err != nil {
 		return moduleWallet{}, err
 	}
-	collateral := module1Collateral(chain.Wallet)
+	var collateral *common.Utxo
+	for i, u := range chain.Wallet {
+		if (collateral == nil || u.Output.Amount().Cmp(collateral.Output.Amount()) < 0) && ledger.UsableCollateral(chain, u) {
+			collateral = &chain.Wallet[i]
+		}
+	}
 	if collateral == nil {
-		return moduleWallet{}, errors.New("Collateral required: the wallet must hold one pure AP3X output of at least 5 AP3X. The builder refuses to build without it: the ledger needs collateral for a transaction that runs a script.")
+		return moduleWallet{}, errors.New("Collateral required: the wallet must hold one pure AP3X output of at least 5 AP3X that leaves no return or a return that meets the ledger minimum.")
 	}
 	return moduleWallet{chain, key, *collateral}, nil
 }
@@ -84,18 +90,6 @@ func (w moduleWallet) newTx(refs []common.Utxo, lo, hi int64) (*ledger.Tx, error
 	// Pin the collateral before adding inputs. The Module-1 wallet selection
 	// may spend this same output on the successful path.
 	tx.AddCollateral(w.collateral).AddRequiredSigner(w.key)
-	const collateralTarget = 5_000_000
-	amount := w.collateral.Output.Amount().Int64()
-	if remainder := amount - collateralTarget; remainder > 0 {
-		output := apollo.NewBabbageOutput(w.Address, apollo.NewSimpleValue(uint64(remainder)), nil, nil)
-		minimum, err := apollo.MinLovelacePostAlonzo(&output, w.Params.CoinsPerUtxoByteValue())
-		if err != nil {
-			return nil, err
-		}
-		if remainder < minimum {
-			tx.SetCollateralAmount(amount)
-		}
-	}
 	if err := w.Window(tx, lo, hi); err != nil {
 		return nil, err
 	}
@@ -110,6 +104,7 @@ func (w moduleWallet) finish(tx *ledger.Tx, lo, hi int64) (moduleBuild, error) {
 func moduleRecordUTxOs(ctx context.Context, c *provider.Client, m Module1Deployment) ([]common.Utxo, error) {
 	refs, err := c.ByRef(ctx, []string{m.CrossRefs, m.Params})
 	if err != nil {
+		observe.Fail(ctx)
 		return nil, err
 	}
 	var cross, params *common.Utxo
@@ -209,10 +204,6 @@ func buildModuleClaim(ctx context.Context, c *provider.Client, m Module1Deployme
 	if err := checkModuleDocument(hash, uri, "claim"); err != nil {
 		return b, err
 	}
-	lo, hi, err := ledger.WindowAt(now, int(wallet.Minutes))
-	if err != nil {
-		return b, err
-	}
 	w, err := openModuleWallet(ctx, c, wallet.Address)
 	if err != nil {
 		return b, err
@@ -221,12 +212,20 @@ func buildModuleClaim(ctx context.Context, c *provider.Client, m Module1Deployme
 	if err != nil {
 		return b, err
 	}
-	if reason := identityRefusal(records, w.key.String(), lo, hi, false); reason != "" {
-		return b, fmt.Errorf("Module-1 would refuse the claim: %s.", reason)
-	}
 	refs, err := moduleReferences(ctx, c, m, false)
 	if err != nil {
 		return b, err
+	}
+	now, err = w.ReadyTime(now)
+	if err != nil {
+		return b, err
+	}
+	lo, hi, err := ledger.WindowAt(now, int(wallet.Minutes))
+	if err != nil {
+		return b, err
+	}
+	if reason := identityRefusal(records, w.key.String(), lo, hi, false); reason != "" {
+		return b, fmt.Errorf("Module-1 would refuse the claim: %s.", reason)
 	}
 	for _, entry := range records {
 		refs = append(refs, entry.UTxO)
@@ -365,11 +364,6 @@ func buildModuleChallenge(ctx context.Context, c *provider.Client, m Module1Depl
 	if stake > math.MaxInt64-moduleFeeBuffer {
 		return b, errors.New("The challenge stake is out of range.")
 	}
-	claimDeadline := claim.datum.SubmittedAt + claim.datum.ChallengeWindow
-	lo, hi, err := windowWithin(now, int(wallet.Minutes), nil, &bound{At: claimDeadline - 1000, Why: "the challenge window of the claim ends at " + render.ISO(claimDeadline)})
-	if err != nil {
-		return b, err
-	}
 	w, err := openModuleWallet(ctx, c, wallet.Address)
 	if err != nil {
 		return b, err
@@ -378,12 +372,21 @@ func buildModuleChallenge(ctx context.Context, c *provider.Client, m Module1Depl
 	if err != nil {
 		return b, err
 	}
-	if reason := identityRefusal(records, w.key.String(), lo, hi, false); reason != "" {
-		return b, fmt.Errorf("Module-1 would refuse the challenge: %s.", reason)
-	}
 	refs, err := moduleReferences(ctx, c, m, true)
 	if err != nil {
 		return b, err
+	}
+	now, err = w.ReadyTime(now)
+	if err != nil {
+		return b, err
+	}
+	claimDeadline := claim.datum.SubmittedAt + claim.datum.ChallengeWindow
+	lo, hi, err := windowWithin(now, int(wallet.Minutes), nil, &bound{At: claimDeadline - 1000, Why: "the challenge window of the claim ends at " + render.ISO(claimDeadline)})
+	if err != nil {
+		return b, err
+	}
+	if reason := identityRefusal(records, w.key.String(), lo, hi, false); reason != "" {
+		return b, fmt.Errorf("Module-1 would refuse the challenge: %s.", reason)
 	}
 	for _, entry := range records {
 		refs = append(refs, entry.UTxO)
@@ -492,12 +495,16 @@ func buildModuleWithdrawal(ctx context.Context, c *provider.Client, m Module1Dep
 		}
 		return b, fmt.Errorf("The wallet key %s is not the claimer credential of the claim %s (%s): only the claimer credential can withdraw it (claim.ak validate_withdraw_claim).", key, claim.token, description)
 	}
-	deadline := claim.datum.SubmittedAt + claim.datum.ChallengeWindow
-	lo, hi, err := windowWithin(now, int(wallet.Minutes), &bound{At: deadline + 1, Why: "the challenge window of the claim ends at " + render.ISO(deadline) + ", and a withdrawal must start after it"}, nil)
+	refs, err := moduleReferences(ctx, c, m, false)
 	if err != nil {
 		return b, err
 	}
-	refs, err := moduleReferences(ctx, c, m, false)
+	now, err = w.ReadyTime(now)
+	if err != nil {
+		return b, err
+	}
+	deadline := claim.datum.SubmittedAt + claim.datum.ChallengeWindow
+	lo, hi, err := windowWithin(now, int(wallet.Minutes), &bound{At: deadline + 1, Why: "the challenge window of the claim ends at " + render.ISO(deadline) + ", and a withdrawal must start after it"}, nil)
 	if err != nil {
 		return b, err
 	}

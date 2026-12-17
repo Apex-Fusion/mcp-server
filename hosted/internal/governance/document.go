@@ -21,6 +21,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/blinklabs-io/gouroboros/ledger/common"
+
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 )
 
 const (
@@ -28,6 +30,7 @@ const (
 	filebaseTimeout  = 15 * time.Second // PUT and its optional HEAD share this budget.
 	maxDocumentBytes = 128 << 10
 	maxDocumentDepth = 64
+	pendingHash      = "0000000000000000000000000000000000000000000000000000000000000000"
 )
 
 var (
@@ -45,19 +48,33 @@ type filebase struct {
 }
 
 type document struct {
-	hash, uri, cid string
-	body           []byte
+	hash, uri, cid, upload string
 }
 
-func (f filebase) prepare(kind, text, hash, uri string) (document, error) {
+func draftDocument(kind, text string, hash, uri *string) (document, error) {
 	if text == "" {
-		if !validHex(hash, 32) {
+		if hash == nil || !validHex(*hash, 32) {
 			return document{}, fmt.Errorf("%sHash must be 64 hex characters (32 bytes). Provide %sDocument for automatic hashing or %sHash manually.", kind, kind, kind)
 		}
-		if uri == "" {
+		if uri == nil || *uri == "" {
 			return document{}, fmt.Errorf("storageUri is required. Provide %sDocument for automatic upload or storageUri manually.", kind)
 		}
-		return document{hash: strings.ToLower(hash), uri: uri}, nil
+	}
+	// A supplied value, including an empty string, is part of the draft.
+	// An automatic document replaces the draft hash and URI after validation.
+	d := document{hash: pendingHash, uri: "ipfs://", upload: text}
+	if hash != nil {
+		d.hash = strings.ToLower(*hash)
+	}
+	if uri != nil {
+		d.uri = *uri
+	}
+	return d, nil
+}
+
+func (f filebase) publish(ctx context.Context, kind string, doc document) (document, error) {
+	if doc.upload == "" {
+		return doc, nil
 	}
 	if f.access == "" || f.secret == "" || f.bucket == "" {
 		return document{}, errors.New("Filebase not configured. Set FILEBASE_ACCESS_KEY, FILEBASE_SECRET_KEY, and FILEBASE_BUCKET env vars.")
@@ -65,21 +82,15 @@ func (f filebase) prepare(kind, text, hash, uri string) (document, error) {
 	if !filebaseBucket.MatchString(f.bucket) {
 		return document{}, errors.New("FILEBASE_BUCKET must be a Filebase bucket name.")
 	}
-	body, err := canonicalDocument(text)
+	body, err := canonicalDocument(doc.upload)
 	if err != nil {
 		return document{}, err
 	}
-	return document{hash: common.Blake2b256Hash(body).String(), body: body}, nil
-}
-
-func (f filebase) publish(ctx context.Context, kind string, doc document) (document, error) {
-	if doc.body == nil {
-		return doc, nil
-	}
+	doc.hash = common.Blake2b256Hash(body).String()
 	ctx, cancel := context.WithTimeout(ctx, filebaseTimeout)
 	defer cancel()
 	key := kind + "-" + doc.hash[:16] + ".json"
-	headers, status, err := f.object(ctx, http.MethodPut, key, doc.body)
+	headers, status, err := f.object(ctx, http.MethodPut, key, body)
 	if err != nil {
 		return document{}, err
 	}
@@ -94,14 +105,15 @@ func (f filebase) publish(ctx context.Context, kind string, doc document) (docum
 		doc.cid = headers.Get("X-Amz-Meta-Cid")
 	}
 	if doc.cid == "" {
+		observe.Fail(ctx)
 		return document{}, errors.New("Filebase upload succeeded but CID not returned. Check bucket is IPFS-enabled.")
 	}
-	doc.uri = "ipfs://" + doc.cid
-	doc.body = nil
+	doc.uri, doc.upload = "ipfs://"+doc.cid, ""
 	return doc, nil
 }
 
 func (f filebase) object(ctx context.Context, method, key string, body []byte) (http.Header, int, error) {
+	defer observe.Upstream(ctx, time.Now())
 	// Only the operator's bucket and our deterministic key appear in this
 	// fixed, path-style URL. Neither an input URI nor a redirect is followed.
 	req, err := http.NewRequestWithContext(ctx, method, "https://"+filebaseHost+"/"+f.bucket+"/"+key, bytes.NewReader(body))
@@ -111,10 +123,12 @@ func (f filebase) object(ctx context.Context, method, key string, body []byte) (
 	f.sign(req, body, time.Now().UTC())
 	resp, err := f.http.Do(req)
 	if err != nil {
+		observe.Fail(ctx)
 		return nil, 0, fmt.Errorf("Filebase %s: network error", method)
 	}
 	defer resp.Body.Close() // Only headers are used. Never parse an error body.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		observe.Fail(ctx)
 		return nil, 0, fmt.Errorf("Filebase %s: HTTP %d", method, resp.StatusCode)
 	}
 	return resp.Header, resp.StatusCode, nil

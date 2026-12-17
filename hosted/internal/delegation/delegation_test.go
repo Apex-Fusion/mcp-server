@@ -63,6 +63,17 @@ func TestDecodeMainnetDelegation(t *testing.T) {
 	}
 }
 
+func TestDelegatorSignerUsesECMAScriptTrim(t *testing.T) {
+	a := delegateArgs{Delegator: strings.Repeat("a1", 32), DelegatorSigner: new("\ufeffcontroller ")}
+	if _, signer, err := a.delegatorInput(); err != nil || signer != "controller" {
+		t.Fatalf("BOM-prefixed controller = %q, %v", signer, err)
+	}
+	a.DelegatorSigner = new("\u0085controller")
+	if _, _, err := a.delegatorInput(); err == nil {
+		t.Fatal("U+0085 is not whitespace in the delegation signer")
+	}
+}
+
 func TestDelegateAndUndelegateWithDeployedScript(t *testing.T) {
 	ctx := t.Context()
 	w := newWorld(t)

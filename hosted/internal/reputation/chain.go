@@ -12,6 +12,7 @@ import (
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	p "github.com/Apex-Fusion/mcp-server/hosted/internal/plutus"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/render"
@@ -65,6 +66,7 @@ func nodeFailure(err error) string {
 func assertVectorMainnet(ctx context.Context, c *provider.Client) (int64, error) {
 	start, err := c.SystemStart(ctx)
 	if err != nil {
+		observe.Fail(ctx)
 		if strings.HasSuffix(err.Error(), ": invalid system start time") {
 			return 0, errors.New("The node did not report a usable chain start time (got NaN), so the slot clock was not set.")
 		}
@@ -89,6 +91,7 @@ func readModuleReferences(ctx context.Context, c *provider.Client) (moduleRefs, 
 	var result moduleRefs
 	scripts, err := c.ByRef(ctx, []string{scriptRef})
 	if err != nil {
+		observe.Fail(ctx)
 		return result, fmt.Errorf("Could not read the reputation module's reference script from the node: %s", nodeFailure(err))
 	}
 	if len(scripts) != 1 || ledger.Ref(scripts[0]) != scriptRef {
@@ -102,6 +105,7 @@ func readModuleReferences(ctx context.Context, c *provider.Client) (moduleRefs, 
 	byToken := func(policy, name, what string) (common.Utxo, error) {
 		out, err := ledger.FindToken(ctx, c, paramsAddress, policy, name)
 		if err != nil {
+			observe.Fail(ctx)
 			return common.Utxo{}, fmt.Errorf("Could not read the reputation module's %s from the node: %s", what, nodeFailure(err))
 		}
 		if out == nil {

@@ -30,40 +30,43 @@ func (r jurySignedIntent) text(title string, facts [][2]string, extra map[string
 	return render.BuildText(title, facts, r.build, r.lo, r.hi, r.signers, extra, note)
 }
 
-func finishJuryTx(chain *ledger.Chain, tx *ledger.Tx, lo, hi int64, owner, wallet common.Blake2b224) (jurySignedIntent, error) {
+type juryTx struct {
+	*ledger.Tx
+	chain   *ledger.Chain
+	address common.Address
+	wallet  common.Blake2b224
+}
+
+func (tx juryTx) finish(lo, hi int64, owner common.Blake2b224) (jurySignedIntent, error) {
 	tx.AddRequiredSigner(owner)
-	if err := chain.Window(tx, lo, hi); err != nil {
+	if err := tx.chain.Window(tx.Tx, lo, hi); err != nil {
 		return jurySignedIntent{}, err
 	}
-	b, err := ledger.Finish(tx, 0)
+	b, err := ledger.Finish(tx.Tx, 0)
 	if err != nil {
 		return jurySignedIntent{}, err
 	}
 	var signers ledger.Signers
 	signers.Add(owner.String(), ownerRole)
-	signers.Add(wallet.String(), ledger.WalletRole)
+	signers.Add(tx.wallet.String(), ledger.WalletRole)
 	return jurySignedIntent{build: b, lo: lo, hi: hi, signers: signers}, nil
 }
 
-func openJuryWallet(ctx context.Context, c *provider.Client, change string) (*ledger.Chain, common.Blake2b224, error) {
+func openJuryTx(ctx context.Context, c *provider.Client, j *JuryDeployment, change string, record *common.Utxo) (juryTx, error) {
 	chain, err := ledger.Open(ctx, c, change)
 	if err != nil {
-		return nil, common.Blake2b224{}, err
+		return juryTx{}, err
 	}
 	key, err := chain.WalletKey()
 	if err != nil {
-		return nil, key, err
+		return juryTx{}, err
 	}
-	if module1Collateral(chain.Wallet) == nil {
-		return nil, key, errors.New("Collateral required: the wallet must hold one pure AP3X output of at least 5 AP3X. The builder refuses to build without it: the ledger needs collateral for a transaction that runs a script.")
+	if err := chain.CheckCollateral(); err != nil {
+		return juryTx{}, err
 	}
-	return chain, key, nil
-}
-
-func newJuryTx(ctx context.Context, chain *ledger.Chain, j *JuryDeployment, record *common.Utxo) (*ledger.Tx, common.Address, error) {
-	ref, err := readScriptRef(ctx, chain.Node, j.ScriptRefSpec, "jury")
+	ref, err := readScriptRef(ctx, c, j.ScriptRefSpec, "jury")
 	if err != nil {
-		return nil, common.Address{}, err
+		return juryTx{}, err
 	}
 	chain.Refs = []common.Utxo{ref}
 	if record != nil && ledger.Ref(ref) != ledger.Ref(*record) {
@@ -71,10 +74,13 @@ func newJuryTx(ctx context.Context, chain *ledger.Chain, j *JuryDeployment, reco
 	}
 	address, err := common.NewAddress(j.Address)
 	if err != nil {
-		return nil, common.Address{}, err
+		return juryTx{}, err
 	}
 	tx, err := chain.NewTx()
-	return tx, address, err
+	if err != nil {
+		return juryTx{}, err
+	}
+	return juryTx{Tx: tx, chain: chain, address: address, wallet: key}, nil
 }
 
 type registerBuild struct {
@@ -93,27 +99,27 @@ func buildJuryRegister(ctx context.Context, c *provider.Client, j *JuryDeploymen
 	if bond < j.Params.BondMin {
 		return result, fmt.Errorf("The bond must be at least %s (bond_min of the jury).", ada(j.Params.BondMin))
 	}
-	lo, hi, err := ledger.WindowAt(now, minutes)
-	if err != nil {
-		return result, err
-	}
-	chain, wallet, err := openJuryWallet(ctx, c, change)
-	if err != nil {
-		return result, err
-	}
-	owner := wallet.String()
 	records, err := agentRecords(ctx, c, j.Params.IdentityHash, agent, "juror")
 	if err != nil {
 		return result, err
 	}
-	if why := identityRefusal(records, owner, lo, hi, true); why != "" {
-		return result, fmt.Errorf("The jury would refuse the registration: %s.", why)
-	}
-	tx, addr, err := newJuryTx(ctx, chain, j, &records[0].UTxO)
+	tx, err := openJuryTx(ctx, c, j, change, &records[0].UTxO)
 	if err != nil {
 		return result, err
 	}
-	seed, err := ledger.Seed(chain.Wallet)
+	now, err = tx.chain.ReadyTime(now)
+	if err != nil {
+		return result, err
+	}
+	lo, hi, err := ledger.WindowAt(now, minutes)
+	if err != nil {
+		return result, err
+	}
+	owner := tx.wallet.String()
+	if why := identityRefusal(records, owner, lo, hi, true); why != "" {
+		return result, fmt.Errorf("The jury would refuse the registration: %s.", why)
+	}
+	seed, err := ledger.Seed(tx.chain.Wallet)
 	if err != nil {
 		return result, err
 	}
@@ -131,19 +137,14 @@ func buildJuryRegister(ctx context.Context, c *provider.Client, j *JuryDeploymen
 	if err != nil {
 		return result, err
 	}
-	payment := juryPayment(addr, j.Hash, token, bond, &datum)
-	if err := payment.EnsureMinUTXO(chain); err != nil {
+	payment := juryPayment(tx.address, j.Hash, token, bond, &datum)
+	if err := payment.EnsureMinUTXO(tx.chain); err != nil {
 		return result, err
 	}
-	// If the largest pure output also serves as collateral, keep it explicitly:
-	// Apollo's auto selector excludes inputs already chosen as seeds.
-	collateral := module1Collateral(chain.Wallet)
-	if collateral.Id.Id() == seed.Id.Id() && collateral.Id.Index() == seed.Id.Index() {
-		tx.AddCollateral(*collateral)
-	}
-	tx.AddInput(seed).AddPayment(payment).SetShelleyMetadata(map[uint64]any{documentLabel: metadata})
+	tx.AddSeed(seed)
+	tx.AddPayment(payment).SetShelleyMetadata(map[uint64]any{documentLabel: metadata})
 	tx.Issue(apollo.NewUnit(j.Hash, token, 1), mint)
-	built, err := finishJuryTx(chain, tx, lo, hi, wallet, wallet)
+	built, err := tx.finish(lo, hi, tx.wallet)
 	if err != nil {
 		return result, err
 	}
@@ -201,6 +202,14 @@ func buildJurorAction(ctx context.Context, c *provider.Client, j *JuryDeployment
 		}
 		notBefore = &bound{At: *juror.datum.ExitAfter, Why: "the exit notice of the juror ends"}
 	}
+	tx, err := openJuryTx(ctx, c, j, change, nil)
+	if err != nil {
+		return result, err
+	}
+	now, err = tx.chain.ReadyTime(now)
+	if err != nil {
+		return result, err
+	}
 	lo, hi, err := windowWithin(now, minutes, notBefore, nil)
 	if err != nil {
 		return result, err
@@ -211,14 +220,6 @@ func buildJurorAction(ctx context.Context, c *provider.Client, j *JuryDeployment
 			return result, errors.New("juror.exit_after: expected a whole number")
 		}
 		juror.datum.ExitAfter = &at
-	}
-	chain, wallet, err := openJuryWallet(ctx, c, change)
-	if err != nil {
-		return result, err
-	}
-	tx, addr, err := newJuryTx(ctx, chain, j, nil)
-	if err != nil {
-		return result, err
 	}
 	spend, err := (jurySpend{action: action}).datum()
 	if err != nil {
@@ -240,13 +241,13 @@ func buildJurorAction(ctx context.Context, c *provider.Client, j *JuryDeployment
 			}
 			datum = &d
 		}
-		tx.AddPayment(juryPayment(addr, j.Hash, juror.token, lovelace, datum))
+		tx.AddPayment(juryPayment(tx.address, j.Hash, juror.token, lovelace, datum))
 	}
 	var owner common.Blake2b224
 	if err := owner.UnmarshalText([]byte(juror.datum.Owner)); err != nil {
 		return result, err
 	}
-	built, err := finishJuryTx(chain, tx, lo, hi, owner, wallet)
+	built, err := tx.finish(lo, hi, owner)
 	if err != nil {
 		return result, err
 	}
@@ -325,13 +326,21 @@ func buildJuryCommit(ctx context.Context, node *provider.Client, jury *JuryDeplo
 	if slices.ContainsFunc(c.Ballots, func(b ballot) bool { return b.Agent == j.Agent }) {
 		return voteBuild{}, fmt.Errorf("%s already has a ballot in the case %s: one ballot per DID.", did(j.Agent), kase.token)
 	}
-	lo, hi, err := windowWithin(p.now, p.minutes,
-		&bound{At: j.RegisteredAt + jury.Params.EligibilityDelay, Why: "the juror can vote only after the eligibility delay from its registration"},
-		&bound{At: c.CommitEnd, Why: "the commit window of the case ended"})
+	records, err := agentRecords(ctx, node, jury.Params.IdentityHash, j.Agent, "juror")
 	if err != nil {
 		return voteBuild{}, err
 	}
-	records, err := agentRecords(ctx, node, jury.Params.IdentityHash, j.Agent, "juror")
+	tx, err := openJuryTx(ctx, node, jury, p.change, &records[0].UTxO)
+	if err != nil {
+		return voteBuild{}, err
+	}
+	p.now, err = tx.chain.ReadyTime(p.now)
+	if err != nil {
+		return voteBuild{}, err
+	}
+	lo, hi, err := windowWithin(p.now, p.minutes,
+		&bound{At: j.RegisteredAt + jury.Params.EligibilityDelay, Why: "the juror can vote only after the eligibility delay from its registration"},
+		&bound{At: c.CommitEnd, Why: "the commit window of the case ended"})
 	if err != nil {
 		return voteBuild{}, err
 	}
@@ -344,7 +353,7 @@ func buildJuryCommit(ctx context.Context, node *provider.Client, jury *JuryDeplo
 	}
 	j.Open = slices.Insert(j.Open, 0, OpenVote{Case: kase.token, RevealEnd: c.RevealEnd})
 	c.Ballots = slices.Insert(c.Ballots, 0, ballot{Agent: j.Agent, Juror: juror.token, Commit: commit, Status: "Committed"})
-	return buildVoteTx(ctx, node, jury, p, lo, hi, juror, kase, j, c, commit, &records[0].UTxO, nil)
+	return buildVoteTx(tx, jury, p, lo, hi, juror, kase, j, c, commit, nil)
 }
 
 type revealRecord struct {
@@ -398,11 +407,19 @@ func buildJuryReveal(ctx context.Context, node *provider.Client, jury *JuryDeplo
 	if err != nil {
 		return voteBuild{}, err
 	}
+	tx, err := openJuryTx(ctx, node, jury, p.change, nil)
+	if err != nil {
+		return voteBuild{}, err
+	}
+	p.now, err = tx.chain.ReadyTime(p.now)
+	if err != nil {
+		return voteBuild{}, err
+	}
 	lo, hi, j, c, commit, err := revealVote(p, juror, kase)
 	if err != nil {
 		return voteBuild{}, err
 	}
-	built, err := buildVoteTx(ctx, node, jury, p, lo, hi, juror, kase, j, c, commit, nil, &record)
+	built, err := buildVoteTx(tx, jury, p, lo, hi, juror, kase, j, c, commit, &record)
 	if err != nil && withRecord && strings.Contains(strings.ToLower(err.Error()), "size") {
 		return voteBuild{}, fmt.Errorf("The reveal with the record does not fit in one transaction (%w). First publish the same record bytes as a juror-record document in the reveal window, then build the reveal with record_in_metadata false and record_uri set to that document's vector-tx: URI (SPEC Section 10.4, overflow).", err)
 	}
@@ -473,18 +490,10 @@ func revealVote(p voteParams, juror *jurorOutput, kase *caseOutput) (int64, int6
 	return lo, hi, j, c, commit, nil
 }
 
-func buildVoteTx(ctx context.Context, node *provider.Client, jury *JuryDeployment, params voteParams, lo, hi int64,
-	juror *jurorOutput, kase *caseOutput, j JurorDatum, c CaseDatum, commit string, record *common.Utxo, reveal *revealRecord,
+func buildVoteTx(tx juryTx, jury *JuryDeployment, params voteParams, lo, hi int64,
+	juror *jurorOutput, kase *caseOutput, j JurorDatum, c CaseDatum, commit string, reveal *revealRecord,
 ) (voteBuild, error) {
 	var result voteBuild
-	chain, wallet, err := openJuryWallet(ctx, node, params.change)
-	if err != nil {
-		return result, err
-	}
-	tx, addr, err := newJuryTx(ctx, chain, jury, record)
-	if err != nil {
-		return result, err
-	}
 	jurorSpend := jurySpend{action: jurorCommit, token: kase.token}
 	caseSpend := jurySpend{onCase: true, action: caseCommit, token: juror.token, commit: commit}
 	if reveal != nil {
@@ -509,18 +518,18 @@ func buildVoteTx(ctx context.Context, node *provider.Client, jury *JuryDeploymen
 		return result, err
 	}
 	before := kase.u.Output.Amount().Int64()
-	casePay := juryPayment(addr, jury.Hash, kase.token, before, &caseDatum)
-	if err := fundCaseOutput(casePay, chain.Params.CoinsPerUtxoByteValue(), c.Fee); err != nil {
+	casePay := juryPayment(tx.address, jury.Hash, kase.token, before, &caseDatum)
+	if err := fundCaseOutput(casePay, tx.chain.Params.CoinsPerUtxoByteValue(), c.Fee); err != nil {
 		return result, err
 	}
 	tx.Spend(juror.u, spendJuror)
 	tx.Spend(kase.u, spendCase)
-	tx.AddPayment(juryPayment(addr, jury.Hash, juror.token, juror.u.Output.Amount().Int64(), &jurorDatum)).AddPayment(casePay)
+	tx.AddPayment(juryPayment(tx.address, jury.Hash, juror.token, juror.u.Output.Amount().Int64(), &jurorDatum)).AddPayment(casePay)
 	var owner common.Blake2b224
 	if err := owner.UnmarshalText([]byte(j.Owner)); err != nil {
 		return result, err
 	}
-	built, err := finishJuryTx(chain, tx, lo, hi, owner, wallet)
+	built, err := tx.finish(lo, hi, owner)
 	if err != nil {
 		return result, err
 	}

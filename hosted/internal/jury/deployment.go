@@ -20,6 +20,7 @@ import (
 
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/ledger"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/observe"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/outbound"
 	p "github.com/Apex-Fusion/mcp-server/hosted/internal/plutus"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
@@ -31,6 +32,7 @@ const (
 	module1Format      = "vector-module-deploy/1"
 	juryFormat         = "vector-module1-jury-deployment/1"
 	manifestLimit      = 1 << 20
+	configLoadTimeout  = 60 * time.Second
 
 	juryNotConfigured = "The Module-1 jury is not configured on this server: set " + juryManifestsEnv + " to the jury deployment manifest (a file path or an " +
 		"https URL; several are comma-separated, the default deployment first). The manifest is published with the jury deployment " +
@@ -382,6 +384,7 @@ func juryFromManifest(v any, source string) (JuryDeployment, error) {
 func readScriptRef(ctx context.Context, c *provider.Client, spec ScriptRefSpec, what string) (common.Utxo, error) {
 	rows, err := c.ByRef(ctx, []string{spec.Ref})
 	if err != nil {
+		observe.Fail(ctx)
 		return common.Utxo{}, err
 	}
 	for _, row := range rows {
@@ -450,12 +453,19 @@ func loadJuryConfig(ctx context.Context, c *provider.Client, s jurySources, iden
 			return nil, err
 		}
 	}
-	for _, j := range cfg.Juries {
-		if _, err := readScriptRef(ctx, c, j.ScriptRefSpec, "jury ("+j.Source+")"); err != nil {
-			return nil, err
-		}
+	if err := cfg.checkJuryRefs(ctx, c); err != nil {
+		return nil, err
 	}
 	return cfg, nil
+}
+
+func (cfg *juryConfig) checkJuryRefs(ctx context.Context, c *provider.Client) error {
+	for _, j := range cfg.Juries {
+		if _, err := readScriptRef(ctx, c, j.ScriptRefSpec, "jury ("+j.Source+")"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type juryLoad struct {
@@ -464,41 +474,122 @@ type juryLoad struct {
 	err  error
 }
 
-var (
-	configLock sync.Mutex
-	loading    *juryLoad
-)
+type juryConfigCache struct {
+	mu      sync.Mutex
+	loading *juryLoad
+}
+
+var configCache juryConfigCache
 
 func loadConfig(ctx context.Context, c *provider.Client, d *deployment.Deployment) (*juryConfig, error) {
 	sources, err := serverSources()
 	if err != nil {
 		return nil, err
 	}
-	configLock.Lock()
-	if attempt := loading; attempt != nil {
-		configLock.Unlock()
-		select {
-		case <-attempt.done:
-			return attempt.cfg, attempt.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	attempt := &juryLoad{done: make(chan struct{})}
-	loading = attempt
-	configLock.Unlock()
 	var identityHash string
 	if d != nil {
 		identityHash = d.IdentityHash
 	}
-	attempt.cfg, attempt.err = loadJuryConfig(ctx, c, sources, identityHash)
-	configLock.Lock()
-	close(attempt.done)
-	if attempt.err != nil {
-		loading = nil
+	return configCache.load(ctx, c, sources, identityHash)
+}
+
+func (cache *juryConfigCache) load(ctx context.Context, c *provider.Client, sources jurySources, identityHash string) (*juryConfig, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	configLock.Unlock()
-	return attempt.cfg, attempt.err
+	cache.mu.Lock()
+	attempt := cache.loading
+	if attempt == nil {
+		attempt = &juryLoad{done: make(chan struct{})}
+		cache.loading = attempt
+		go cache.resolve(attempt, c, sources, identityHash)
+	}
+	cache.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-attempt.done:
+		if attempt.err != nil {
+			observe.Fail(ctx)
+		}
+		return attempt.cfg, attempt.err
+	}
+}
+
+func (cache *juryConfigCache) resolve(attempt *juryLoad, c *provider.Client, sources jurySources, identityHash string) {
+	ctx, cancel := context.WithTimeout(context.Background(), configLoadTimeout)
+	defer cancel()
+	attempt.cfg, attempt.err = loadJuryConfig(ctx, c, sources, identityHash)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if attempt.err != nil {
+		cache.loading = nil
+	}
+	close(attempt.done)
+}
+
+// Ready checks the live references for each configured family. The shared
+// config caches the manifests, not the current unspent state of the outputs.
+func Ready(ctx context.Context, c *provider.Client, d *deployment.Deployment) (module1, jurors bool, err error) {
+	sources, err := serverSources()
+	if err != nil || sources.Module1 == "" && len(sources.Juries) == 0 {
+		return false, false, err
+	}
+	cfg, err := loadConfig(ctx, c, d)
+	if err != nil {
+		return false, false, err
+	}
+	return cfg.ready(ctx, c)
+}
+
+func (cfg *juryConfig) ready(ctx context.Context, c *provider.Client) (module1, jurors bool, err error) {
+	var moduleErr, juryErr error
+	if m := cfg.Module1; m != nil {
+		refs, err := moduleReferences(ctx, c, *m, true)
+		moduleErr = err
+		if moduleErr == nil {
+			cross, params := refs[2].Output.Datum(), refs[3].Output.Datum()
+			moduleErr = checkModuleData(*m, cross, params)
+		}
+		module1 = moduleErr == nil
+	}
+	if len(cfg.Juries) != 0 {
+		juryErr = cfg.checkJuryRefs(ctx, c)
+		jurors = juryErr == nil
+	}
+	return module1, jurors, errors.Join(moduleErr, juryErr)
+}
+
+func checkModuleData(m Module1Deployment, cross, params *common.Datum) error {
+	var crossData, paramsData p.Data
+	if cross != nil {
+		crossData = cross.Data
+	}
+	if params != nil {
+		paramsData = params.Data
+	}
+	fields, err := p.Fields(crossData, 0, 3)
+	if err != nil || !fields[0].Equal(p.Bytes(m.Claim.Hash)) || !fields[1].Equal(p.Bytes(m.Challenge.Hash)) {
+		return fmt.Errorf("The Module-1 cross_refs output %s does not name the claim and challenge scripts of the manifest.", m.CrossRefs)
+	}
+	fields, err = p.Fields(paramsData, 0, 17)
+	if err != nil || !fields[13].Equal(p.Bool(true)) {
+		return fmt.Errorf("The Module-1 params output %s has no valid oracle-mode parameters datum.", m.Params)
+	}
+	for _, field := range [...]struct {
+		index int
+		want  int64
+	}{
+		{0, m.Protocol.MinClaimStake},
+		{1, m.Protocol.MinChallengeWindow},
+		{2, m.Protocol.MaxChallengeWindow},
+		{7, m.Protocol.ResolutionDeadline},
+	} {
+		if n, err := p.Number(fields[field.index]); err != nil || n != field.want {
+			return fmt.Errorf("The Module-1 params output %s does not match the protocol parameters of the manifest.", m.Params)
+		}
+	}
+	return nil
 }
 
 func requireModule1(cfg *juryConfig) (Module1Deployment, error) {
