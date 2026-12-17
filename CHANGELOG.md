@@ -424,6 +424,7 @@
 
 ### Fixed
 
+- `vector_build_send_apex` and `vector_build_transaction` show the amount the recipient outputs hold, including any increase to the ledger minimum. Check it before you sign. If an output gives two different amounts in `lovelace` and `assets.lovelace`, the builder refuses it.
 - An answer of the node with no list is an error, not an empty list. The provider reads outputs and script budgets from Ogmios. An
   answer with `"result": null`, with no `result`, or with a `result` that is not an array was read as an empty list. A check then read
   "not found" where "cannot read" is right. Now `getUtxos`, `getUtxosWithUnit`, `getUtxosByOutRef`, `evaluateTx` and

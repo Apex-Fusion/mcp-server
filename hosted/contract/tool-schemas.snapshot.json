@@ -3352,7 +3352,7 @@
           "type": "string"
         },
         "amount": {
-          "description": "Amount of AP3X to send (minimum 0.000001 = 1 lovelace; the ledger's own minimum-UTxO rule applies per output and will reject dust with a clear error)",
+          "description": "Amount of AP3X to send (minimum input 0.000001 = 1 lovelace). If the output needs more, the builder raises it to the ledger minimum. Check the amount before signing.",
           "type": "number",
           "minimum": 0.000001
         },

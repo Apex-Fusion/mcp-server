@@ -125,10 +125,36 @@ function metadataOf(json: string): Parameters<TxBuilder['attachMetadata']>[1] {
   return metadata as Parameters<TxBuilder['attachMetadata']>[1];
 }
 
+interface PaymentBuild extends VectorUnsignedBuildResult {
+  paidApex: string;
+}
+
+// Lucid can raise a payment to the minimum for its output. Read the actual
+// payments in request order, not the change that Lucid appends after them.
+function paymentResult(tx: TxSignBuilder, count: number): PaymentBuild {
+  const outputs = tx.toTransaction().body().outputs();
+  let total = 0n;
+  for (let i = 0; i < count; i++) total += outputs.get(i).amount().coin();
+  const paidApex = `${total / 1_000_000n}.${(total % 1_000_000n).toString().padStart(6, '0')}`;
+  return { ...toBuildResult(tx), paidApex };
+}
+
+function paymentAssets(lovelace: number, extra?: Record<string, string>): Record<string, bigint> {
+  const assets: Record<string, bigint> = { lovelace: BigInt(lovelace) };
+  if (extra) {
+    for (const [unit, qty] of Object.entries(extra)) {
+      const amount = BigInt(qty);
+      if (unit === 'lovelace' && amount !== assets.lovelace) throw new Error('The output lovelace amount conflicts with assets.lovelace');
+      assets[unit] = amount;
+    }
+  }
+  return assets;
+}
+
 export async function buildSendApex(
   lucid: LucidEvolution,
   p: { recipientAddress: string; amountApex: number; metadataJson?: string },
-): Promise<VectorUnsignedBuildResult> {
+): Promise<PaymentBuild> {
   requireValidRecipient(p.recipientAddress);
   if (typeof p.amountApex !== 'number' || !Number.isFinite(p.amountApex) || p.amountApex <= 0) {
     throw new Error('Amount must be a positive number');
@@ -138,7 +164,7 @@ export async function buildSendApex(
   if (p.metadataJson) {
     tx = tx.attachMetadata(674, metadataOf(p.metadataJson));
   }
-  return toBuildResult(await tx.complete());
+  return paymentResult(await tx.complete(), 1);
 }
 
 export async function buildSendTokens(
@@ -168,23 +194,19 @@ export async function buildSendTokens(
 export async function buildMultiOutput(
   lucid: LucidEvolution,
   p: { outputs: TxOutput[]; metadataJson?: string },
-): Promise<VectorUnsignedBuildResult> {
+): Promise<PaymentBuild> {
   if (!p.outputs || p.outputs.length === 0) {
     throw new Error('At least one output is required');
   }
   for (const o of p.outputs) requireValidRecipient(o.address);
   let tx = lucid.newTx();
   for (const output of p.outputs) {
-    const assets: Record<string, bigint> = { lovelace: BigInt(output.lovelace) };
-    if (output.assets) {
-      for (const [unit, qty] of Object.entries(output.assets)) assets[unit] = BigInt(qty);
-    }
-    tx = tx.pay.ToAddress(output.address, assets);
+    tx = tx.pay.ToAddress(output.address, paymentAssets(output.lovelace, output.assets));
   }
   if (p.metadataJson) {
     tx = tx.attachMetadata(674, metadataOf(p.metadataJson));
   }
-  return toBuildResult(await tx.complete());
+  return paymentResult(await tx.complete(), p.outputs.length);
 }
 
 export async function buildDeployContract(
@@ -225,10 +247,7 @@ export async function buildInteractContract(
     // '' must NOT silently become void - ?? lets a caller bug fail loudly downstream
     if (p.datum !== undefined) assertDatumInput(p.datum, 'datum');
     const datumData = p.datum ?? Data.void();
-    const outputAssets: Record<string, bigint> = { lovelace: BigInt(p.lovelaceAmount ?? 2_000_000) };
-    if (p.assets) {
-      for (const [unit, qty] of Object.entries(p.assets)) outputAssets[unit] = BigInt(qty);
-    }
+    const outputAssets = paymentAssets(p.lovelaceAmount ?? 2_000_000, p.assets);
     const tx = lucid.newTx()
       .pay.ToAddressWithData(scriptAddress, { kind: 'inline', value: datumData }, outputAssets);
     return { ...toBuildResult(await tx.complete()), scriptAddress, action: 'lock' };

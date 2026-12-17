@@ -194,7 +194,7 @@ ${utxoList}`,
     {
       changeAddress: z.string().describe("Your wallet address (holds the AP3X; receives change). Get it from your local signer's vector_signer_get_address."),
       recipientAddress: z.string().describe("Recipient Vector address (addr1...)"),
-      amount: z.number().min(0.000001).describe("Amount of AP3X to send (minimum 0.000001 = 1 lovelace; the ledger's own minimum-UTxO rule applies per output and will reject dust with a clear error)"),
+      amount: z.number().min(0.000001).describe("Amount of AP3X to send (minimum input 0.000001 = 1 lovelace). If the output needs more, the builder raises it to the ledger minimum. Check the amount before signing."),
       metadata: z.string().optional().describe("Optional transaction metadata in JSON format"),
     },
     async ({ changeAddress, recipientAddress, amount, metadata }) => {
@@ -210,7 +210,7 @@ ${utxoList}`,
             type: "text",
             text: walletBuildText(`# Unsigned Transaction Built
 
-**Amount:** ${amount} AP3X
+**Amount:** ${result.paidApex.replace(/\.?0+$/, '')} AP3X
 **To:** ${recipientAddress}
 **Estimated Fee:** ${result.feeAda} AP3X
 **Tx Hash:** ${result.txHash}`, result, changeAddress,
@@ -306,7 +306,6 @@ ${utxoList}`,
       try {
         const lucid = await lucidForAddress(nodeFor(), changeAddress);
         const result = await buildMultiOutput(lucid, { outputs, metadataJson: metadata });
-        const totalLovelace = outputs.reduce((sum, o) => sum + o.lovelace, 0);
         return {
           content: [{
             type: "text",
@@ -315,7 +314,7 @@ ${utxoList}`,
 **Tx Hash:** ${result.txHash}
 **Fee:** ${result.feeAda} AP3X
 **Outputs:** ${outputs.length}
-**Total AP3X:** ${lovelaceToAda(totalLovelace)} AP3X`, result, changeAddress,
+**Total AP3X:** ${result.paidApex} AP3X`, result, changeAddress,
               'Use vector_dry_run with this CBOR to simulate it, sign it locally with vector_signer_sign, broadcast with vector_submit_transaction, then confirm with vector_await_transaction { txHash }.'),
           }],
         };

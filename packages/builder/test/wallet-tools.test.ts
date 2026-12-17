@@ -103,6 +103,20 @@ describe('the wallet build tools list their required signers', () => {
     }
   });
 
+  test('the payment and total report the ledger minimum, not the smaller request', async () => {
+    node = nodeOver(FIXTURE_UTXOS);
+    const single = await call('vector_build_send_apex', { changeAddress: OWN_ADDRESS, recipientAddress: FOREIGN_ADDRESS, amount: 0.000001 });
+    assert.equal(bodyOf(cborOf(single)).outputs().get(0).amount().coin(), 849070n);
+    assert.ok(single.includes('**Amount:** 0.84907 AP3X'));
+    const outputs = [{ address: FOREIGN_ADDRESS, lovelace: 1 }, { address: FOREIGN_ADDRESS, lovelace: 850000 }];
+    const multi = await call('vector_build_transaction', { changeAddress: OWN_ADDRESS, outputs });
+    const paid = bodyOf(cborOf(multi)).outputs();
+    assert.equal(paid.get(0).amount().coin() + paid.get(1).amount().coin(), 1699070n);
+    assert.ok(multi.includes('**Total AP3X:** 1.699070 AP3X'));
+    const conflict = await call('vector_build_transaction', { changeAddress: OWN_ADDRESS, outputs: [{ ...outputs[1], assets: { lovelace: '1000000' } }] });
+    assert.match(conflict, /^Failed to build transaction: The output lovelace amount conflicts with assets\.lovelace/);
+  });
+
   test('the contracts: vector_build_deploy_contract, and vector_build_interact_contract lock and spend', async () => {
     const scriptUtxo: UTxO = { txHash: FIXTURE_TXHASH, outputIndex: 7, address: SCRIPT_ADDRESS, assets: { lovelace: 2_000_000n }, datum: 'd87980' };
     const ledger = [...FIXTURE_UTXOS, scriptUtxo];
