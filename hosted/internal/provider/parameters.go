@@ -24,6 +24,18 @@ func (c *Client) Parameters(ctx context.Context) (backend.ProtocolParameters, er
 // BuildParameters also keeps the exact execution prices for final fee
 // calculation. Apollo takes floats, which can round at a lovelace boundary.
 func (c *Client) BuildParameters(ctx context.Context) (backend.ProtocolParameters, common.ExUnitPrice, error) {
+	if c.parameters == nil {
+		return c.readBuildParameters(ctx)
+	}
+	snapshot, err := c.parameters.lookup(ctx, c)
+	if err != nil {
+		return backend.ProtocolParameters{}, common.ExUnitPrice{}, err
+	}
+	p, prices := snapshot.copy()
+	return p, prices, nil
+}
+
+func (c *Client) readBuildParameters(ctx context.Context) (backend.ProtocolParameters, common.ExUnitPrice, error) {
 	var prices common.ExUnitPrice
 	const method = "queryLedgerState/protocolParameters"
 	raw, err := rpc[wireParameters](ctx, c, method, nil)

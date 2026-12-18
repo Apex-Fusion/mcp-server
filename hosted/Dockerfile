@@ -11,6 +11,7 @@ RUN go build -mod=readonly -trimpath -ldflags="-s -w" -o /vector-mcp ./cmd/vecto
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /vector-mcp /vector-mcp
+ENV VECTOR_OGMIOS_WS_POOL_SIZE=16
 USER 65532:65532
 EXPOSE 3000
 ENTRYPOINT ["/vector-mcp"]

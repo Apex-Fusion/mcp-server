@@ -135,7 +135,7 @@ type RPCError struct {
 
 func (e *RPCError) Error() string { return e.summary }
 
-var endpoint = regexp.MustCompile(`(?i)https?://\S+`)
+var endpoint = regexp.MustCompile(`(?i)(?:https?|wss?)://\S+`)
 
 func (c *Client) redactor() func(string) string {
 	patterns := []*regexp.Regexp{endpoint}

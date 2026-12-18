@@ -76,7 +76,7 @@ func New(lookupEnv func(string) (string, bool), handlers map[string]Handler, que
 	}
 
 	s := &Service{
-		stats: observe.New(), active: make(chan struct{}, 32), pending: make(chan struct{}, 128), posts: make(chan struct{}, 256),
+		stats: observe.New(), active: make(chan struct{}, 64), pending: make(chan struct{}, 128), posts: make(chan struct{}, 256),
 		config: config, queuePolicy: queuePolicy,
 		sdk: mcp.NewServer(&mcp.Implementation{Name: "vector-mcp-server", Version: Version}, &mcp.ServerOptions{
 			Logger:                    slog.New(slog.DiscardHandler),

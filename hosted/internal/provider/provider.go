@@ -20,6 +20,31 @@ import (
 type Client struct {
 	HTTP                *http.Client
 	OgmiosURL, KoiosURL string
+	ws                  *socketPool
+	parameters          *parameterCache
+}
+
+// NewClient enables pooled reads and the parameter cache together. Zero keeps
+// the HTTP-only transport for providers without WebSocket support.
+func NewClient(httpClient *http.Client, ogmiosURL, koiosURL string, poolSize int) (*Client, error) {
+	c := &Client{HTTP: httpClient, OgmiosURL: ogmiosURL, KoiosURL: koiosURL}
+	if poolSize == 0 {
+		return c, nil
+	}
+	pool, err := newSocketPool(ogmiosURL, poolSize)
+	if err != nil {
+		return nil, err
+	}
+	c.ws = pool
+	c.parameters = &parameterCache{}
+	return c, nil
+}
+
+// Close releases the connections after the server has drained its requests.
+func (c *Client) Close() {
+	if c.ws != nil {
+		c.ws.close()
+	}
 }
 
 // SystemStart returns the genesis system start time in Unix milliseconds.
@@ -101,7 +126,13 @@ func rpc[T any](ctx context.Context, c *Client, method string, params any) (T, e
 	var zero T
 	operation := ogmiosOperation(method)
 	list := method == utxoMethod || method == "evaluateTransaction"
-	if err := c.requestJSON(ctx, http.MethodPost, operation, strings.TrimRight(c.OgmiosURL, "/"), request, &response, maxReply); err != nil {
+	var err error
+	if c.ws != nil && (strings.HasPrefix(method, "queryLedgerState/") || strings.HasPrefix(method, "queryNetwork/")) {
+		err = c.ws.call(ctx, request, &response)
+	} else {
+		err = c.requestJSON(ctx, http.MethodPost, operation, strings.TrimRight(c.OgmiosURL, "/"), request, &response, maxReply)
+	}
+	if err != nil {
 		var shape *json.UnmarshalTypeError
 		if list && errors.As(err, &shape) && shape.Field == "result" {
 			return zero, fmt.Errorf("%s: %w", operation, ErrNoRPCResult)

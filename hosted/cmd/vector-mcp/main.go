@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -49,11 +50,20 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	client := &provider.Client{
-		HTTP:      &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		OgmiosURL: env("VECTOR_OGMIOS_URL", "https://ogmios.vector.testnet.apexfusion.org"),
-		KoiosURL:  env("VECTOR_KOIOS_URL", "https://v2.koios.vector.testnet.apexfusion.org/"),
+	poolSize, err := strconv.Atoi(env("VECTOR_OGMIOS_WS_POOL_SIZE", "0"))
+	if err != nil || poolSize < 0 || poolSize > 32 {
+		return errors.New("VECTOR_OGMIOS_WS_POOL_SIZE must be an integer from 0 to 32")
 	}
+	client, err := provider.NewClient(
+		&http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		env("VECTOR_OGMIOS_URL", "https://ogmios.vector.testnet.apexfusion.org"),
+		env("VECTOR_KOIOS_URL", "https://v2.koios.vector.testnet.apexfusion.org/"),
+		poolSize,
+	)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
 	tools := map[string]server.Handler{
 		"vector_get_utxos": wallet.ListUTxOs(client),
 	}
@@ -110,7 +120,7 @@ func serve() error {
 	done := make(chan error, 2)
 	go func() { done <- metrics.Serve(private) }()
 	go func() { done <- srv.Serve(listener) }()
-	slog.Info(fmt.Sprintf("Vector MCP Server listening on port %d", listener.Addr().(*net.TCPAddr).Port), "tools", len(tools))
+	slog.Info(fmt.Sprintf("Vector MCP Server listening on port %d", listener.Addr().(*net.TCPAddr).Port), "tools", len(tools), "ogmios_pool_size", poolSize)
 	select {
 	case err := <-done:
 		if !errors.Is(err, http.ErrServerClosed) {

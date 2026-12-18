@@ -4,6 +4,9 @@
 
 ### Added
 
+- The hosted Go builder now reuses Ogmios connections and checks the ledger epoch
+  before it reuses protocol parameters. It can run 64 tools at once. The client rate
+  limit and local signing rules have not changed.
 - **`ledger_decides` on `vector_build_vault_pay`**: the node judges the payment. 86 tools, no new tool. With
   `ledger_decides: true` the tool passes `ledgerDecides` to `buildVaultPay`. The builder then skips its own checks of
   per_tx, total, the use checks of the delegation, the delegator, the other assets of the vault, the value cap, the
