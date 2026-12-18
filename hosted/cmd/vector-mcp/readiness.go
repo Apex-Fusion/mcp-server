@@ -66,6 +66,10 @@ func (p *networkProof) check(ctx context.Context, c *provider.Client, d *deploym
 	if _, err := c.Tip(ctx); err != nil {
 		return err
 	}
+	// The candidate must be able to price a transaction before it takes traffic.
+	if _, err := c.Parameters(ctx); err != nil {
+		return err
+	}
 	if d != nil {
 		_, module1, err := identity.Config(ctx, c, d)
 		if err != nil {

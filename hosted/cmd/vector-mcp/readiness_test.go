@@ -13,16 +13,23 @@ import (
 )
 
 func TestReadinessRequiresMatchingNetworksAndLiveConfiguration(t *testing.T) {
+	const params = `{"minFeeCoefficient":45,"minFeeConstant":156253,"maxTransactionSize":16384,"maxValueSize":5000,
+		"stakeCredentialDeposit":5000000,"stakePoolDeposit":200000000,"minUtxoDepositCoefficient":4310,
+		"scriptExecutionPrices":{"memory":"577/10000","cpu":"721/10000000"},
+		"maxExecutionUnitsPerTransaction":{"memory":16000000,"cpu":10000000000},"maxCollateralInputs":3,
+		"collateralPercentage":150,"plutusCostModels":{"plutus:v3":[1]},"version":{"major":10,"minor":0}}`
 	for _, tc := range []struct {
 		name   string
 		koios  string
+		prices string
 		deploy *deployment.Deployment
 		want   int
 	}{
-		{"same network", `"103"`, nil, 200},
-		{"different networks", `101`, nil, 503},
-		{"no network magic", `null`, nil, 503},
-		{"missing identity config", `103`, &deployment.Deployment{ConfigSealHash: strings.Repeat("ab", 28)}, 503},
+		{"same network", `"103"`, params, nil, 200},
+		{"different networks", `101`, params, nil, 503},
+		{"no network magic", `null`, params, nil, 503},
+		{"missing prices", `103`, `{}`, nil, 503},
+		{"missing identity config", `103`, params, &deployment.Deployment{ConfigSealHash: strings.Repeat("ab", 28)}, 503},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +53,8 @@ func TestReadinessRequiresMatchingNetworksAndLiveConfiguration(t *testing.T) {
 					fmt.Fprint(w, `{"result":{"networkMagic":103}}`)
 				case "queryNetwork/tip":
 					fmt.Fprint(w, `{"result":{"slot":12}}`)
+				case "queryLedgerState/protocolParameters":
+					fmt.Fprintf(w, `{"result":%s}`, tc.prices)
 				case "queryLedgerState/utxo":
 					fmt.Fprint(w, `{"result":[]}`)
 				default:

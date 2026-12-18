@@ -8,6 +8,7 @@ require (
 	github.com/blinklabs-io/plutigo v0.9.7
 	github.com/btcsuite/btcd/btcutil v1.2.0
 	github.com/fxamacker/cbor/v2 v2.9.6
+	github.com/gorilla/websocket v1.5.3
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	golang.org/x/net v0.60.0
 	golang.org/x/sync v0.24.0

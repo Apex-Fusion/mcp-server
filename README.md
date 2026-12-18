@@ -508,6 +508,7 @@ If this instance will be reachable by anyone but you, set `MCP_AUTH_TOKENS` firs
 |----------|-------------|---------|
 | `PORT` | HTTP server port | `3000` |
 | `VECTOR_OGMIOS_URL` | Ogmios HTTP JSON-RPC endpoint | `https://ogmios.vector.testnet.apexfusion.org` |
+| `VECTOR_OGMIOS_WS_POOL_SIZE` | Go only. Maximum persistent connections for Ogmios queries, from `1` to `32`. Use `0` for HTTP without the parameter cache. | `16` in the hosted image, `0` in the standalone binary |
 | `VECTOR_KOIOS_URL` | Koios REST API endpoint | `https://v2.koios.vector.testnet.apexfusion.org/` |
 | `VECTOR_SUBMIT_URL` | Transaction submit API | `https://submit.vector.testnet.apexfusion.org/api/submit/tx` |
 | `VECTOR_EXPLORER_URL` | Block explorer base URL | `https://vector.testnet.apexscan.org` |
@@ -532,10 +533,23 @@ If this instance will be reachable by anyone but you, set `MCP_AUTH_TOKENS` firs
 | `VECTOR_MCP_MAX_SESSIONS_PER_IDENTITY` | Max concurrent `/mcp` sessions per identity before the oldest is evicted (min `1`) | `32` |
 | `MCP_AUTH_TOKENS` | Bearer tokens that may call this server. Comma-separated; each entry is `label:token` or a bare token. **When unset, the server is open to anyone who can reach it.** | _(unset - auth disabled)_ |
 
-The four numeric knobs above fail loudly at startup on a malformed value: anything that is not
-a plain integer, or is below its listed minimum, raises a startup error naming the variable and
-the value it got, rather than silently falling back to some other behavior (an unparseable rate
-limit silently disabling rate limiting, for example).
+The numeric settings above reject malformed values at startup. The error names the
+setting so you can correct it before you start the server again.
+
+### Hosted Ogmios reads
+
+Keep `VECTOR_OGMIOS_URL` as an HTTP or HTTPS URL. With the pool enabled, the Go
+builder uses the same path over WS or WSS for network and ledger queries. The
+proxy must accept the WebSocket upgrade. Connections open on demand and close
+after 60 seconds idle. Each connection carries one query at a time. A failed
+upgrade does not switch traffic to HTTP. Evaluation and submission still use
+HTTP. The pool never retries a submission.
+
+The builder checks the ledger epoch before it reuses protocol parameters.
+Concurrent requests can share that check. A refresh checks the epoch again
+after the read. The builder rejects a failed check or a change during the read.
+An epoch change in either direction invalidates the entry. The cache expires
+after 45 seconds even if the epoch stays the same. It does not cache wallet outputs.
 
 ### Rate feedback
 
@@ -673,7 +687,8 @@ Before the first switch, prepare each origin:
 The release checks a candidate before it changes the route and again immediately after.
 It checks health, the MCP session and tool inventory, and the private metrics listener.
 The private readiness probe reads Ogmios and Koios from the running Go service. It compares
-both network magics with the approved value. It checks the selected deployments on chain.
+both network magics with the approved value. It checks that the builder can read
+protocol parameters and verifies the selected deployments on chain.
 Submit must use the approved URL. The probe never submits a transaction, calls a paid tool,
 or builds a transaction. If `env` changes, the same digest starts a new container.
 
@@ -712,7 +727,7 @@ Initial operator thresholds:
 
 - Check a restart or two consecutive failed health probes immediately.
 - Check a rise of 256 MiB in resident memory over 30 minutes at stable traffic and session
-  counts. Check any rise in `vector_mcp_overload_total`. The process runs up to 32 tools
+  counts. Check any rise in `vector_mcp_overload_total`. The process runs up to 64 tools
   and queues up to 128 more.
 - Check an error rate over 1% for five minutes with at least 100 calls. Count `error`
   and `busy` separately from invalid inputs, rule refusals and quota refusals.

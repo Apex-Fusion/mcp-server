@@ -16,11 +16,12 @@ func TestEvaluationRefusalKeepsOnlyBoundedVerdict(t *testing.T) {
 			c := fixtureClient("")
 			c.KoiosURL = "https://index.invalid"
 			c.HTTP.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
-				return reply(code, fmt.Sprintf(`{"error":{"code":3010,"message":"fail from node.invalid","data":[{"error":{"code":3012,"message":"%s https://test.invalid/job"},"index.invalid":"node.invalid"}]}}`, strings.Repeat("x", size))), nil
+				return reply(code, fmt.Sprintf(`{"error":{"code":3010,"message":"fail from node.invalid wss://node.invalid/hidden-path","data":[{"error":{"code":3012,"message":"%s https://test.invalid/job ws://test.invalid/hidden-path"},"index.invalid":"node.invalid"}]}}`, strings.Repeat("x", size))), nil
 			})
 			_, err := c.Evaluate(context.Background(), []byte{0x80})
 			var e *RPCError
-			if !errors.As(err, &e) || e.Code != 3010 || e.Method != "evaluateTransaction" || e.DataTruncated != (size == 33000) || e.DataDropped != (size > 131072) || strings.Contains(e.Error()+e.RPCMessage+e.Data, ".invalid") || size == 10 && !strings.Contains(e.Data, "3012") {
+			if !errors.As(err, &e) || e.Code != 3010 || e.Method != "evaluateTransaction" || e.DataTruncated != (size == 33000) || e.DataDropped != (size > 131072) ||
+				strings.Contains(e.Error()+e.RPCMessage+e.Data, ".invalid") || strings.Contains(e.RPCMessage+e.Data, "hidden-path") || size == 10 && !strings.Contains(e.Data, "3012") {
 				t.Fatalf("HTTP %d size %d: missing or unsafe evaluation verdict", code, size)
 			}
 		}
