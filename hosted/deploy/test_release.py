@@ -240,7 +240,10 @@ class Origin(Host):
                     self.environments.pop(found.id, None)
                 del self.containers[port]
             return ''
-        if op[0] == 'pull':
+        if op[0] == 'pull' or (op[0] == '--config' and op[2] == 'pull'):
+            # The origin's saved registry login cannot read the public Go image.
+            if op[0] == 'pull' or (Path(op[1]) / 'config.json').exists():
+                raise Refusal('Registry denied the saved login.')
             self.pulls.append(op[-1])
             return ''
         if op[0] == 'run':

@@ -631,8 +631,9 @@ Use a separate approval for each network.
 
 Before the first switch, prepare each origin:
 
-1. Give the origin read access to the Go image. Use Docker Engine 28 or later. Create
-   a dedicated IPv4 bridge with NAT for the slots. Keep the TypeScript container
+1. Allow anonymous pulls of the public `web3-mcp-go` image. The release does not
+   use or change the origin's saved registry login. Use Docker Engine 28 or later.
+   Create a dedicated IPv4 bridge with NAT for the slots. Keep the TypeScript container
    `vector-mcp` on `127.0.0.1:3000`. Leave ports 3001, 3002, 9300, 9301 and 9302 free.
    The third slot lets a candidate start while the active and rollback slots stay up.
    Do not run a second deploy job that restarts or replaces these containers.

@@ -512,7 +512,9 @@ class Host:
 
     def stage_candidate(self, state, image, tools, env, fingerprint, families):
         self.check_bridge()
-        self.docker("Pull approved digest", "pull", image, timeout=180)
+        # GHCR can reject a saved login even when the Go image is public.
+        with tempfile.TemporaryDirectory() as config:
+            self.docker("Pull approved digest", "--config", config, "pull", image, timeout=180)
         # Retire only the third slot. The last confirmed rollback remains running.
         require(not self.drain_delay(state) and self.drained(state), "The idle slot has not drained.")
         state = self.retire(state)
