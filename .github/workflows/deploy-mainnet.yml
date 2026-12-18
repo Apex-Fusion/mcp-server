@@ -1,56 +1,129 @@
-name: Deploy to Mainnet
+name: Promote Tested Digest (Mainnet)
 
 on:
   workflow_dispatch:
     inputs:
-      image_tag:
-        description: 'Docker image tag to deploy (commit SHA or "latest")'
+      image_digest:
+        description: 'Exact sha256 digest from the testnet run summary'
         required: true
-        default: 'latest'
+        type: string
+      testnet_run_id:
+        description: 'ID of the successful testnet deployment run'
+        required: true
         type: string
 
-# One mainnet deploy at a time, for the reason given in deploy.yml.
+permissions: {}
+
 concurrency:
   group: deploy-mainnet
   cancel-in-progress: false
 
 jobs:
-  deploy-mainnet:
+  verify-testnet:
+    if: github.ref == 'refs/heads/main'
     runs-on: self-hosted
-    timeout-minutes: 10
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    env:
+      TESTNET_RUN: ${{ inputs.testnet_run_id }}
+      REQUESTED_DIGEST: ${{ inputs.image_digest }}
+    outputs:
+      digest: ${{ steps.receipt.outputs.digest }}
+      tools: ${{ steps.receipt.outputs.tools }}
+      sha: ${{ steps.receipt.outputs.sha }}
+    steps:
+      - name: Verify the testnet run
+        id: run
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const runId = process.env.TESTNET_RUN;
+            if (!/^[1-9][0-9]*$/.test(runId) || !/^sha256:[0-9a-f]{64}$/.test(process.env.REQUESTED_DIGEST)) {
+              throw new Error('Use a testnet run ID and an exact image digest.');
+            }
+            const { data: workflow } = await github.rest.actions.getWorkflow({ ...context.repo, workflow_id: 'deploy.yml' });
+            const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: runId });
+            if (run.workflow_id !== workflow.id || run.event !== 'workflow_run' || run.head_branch !== 'main' ||
+                run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY ||
+                run.status !== 'completed' || run.conclusion !== 'success') {
+              throw new Error('The run is not a successful testnet deployment from this repository.');
+            }
+            core.setOutput('attempt', run.run_attempt);
+
+      - name: Download the digest receipt from that run
+        uses: actions/download-artifact@v4
+        with:
+          name: tested-digest-${{ inputs.testnet_run_id }}-${{ steps.run.outputs.attempt }}
+          path: tested-release
+          run-id: ${{ inputs.testnet_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify the tested digest and the source CI run
+        id: receipt
+        uses: actions/github-script@v7
+        env:
+          TESTNET_ATTEMPT: ${{ steps.run.outputs.attempt }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const receipt = JSON.parse(fs.readFileSync('tested-release/tested-digest.json', 'utf8'));
+            if (receipt.digest !== process.env.REQUESTED_DIGEST ||
+                receipt.testnet_run !== process.env.TESTNET_RUN || receipt.attempt !== process.env.TESTNET_ATTEMPT ||
+                typeof receipt.sha !== 'string' || !/^[0-9a-f]{40}$/.test(receipt.sha) ||
+                typeof receipt.tools !== 'string' || !/^[0-9a-f]{64}$/.test(receipt.tools) ||
+                typeof receipt.ci_run !== 'string' || !/^[1-9][0-9]*$/.test(receipt.ci_run)) {
+              throw new Error('The requested digest does not match a valid testnet receipt.');
+            }
+            const { data: ci } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: receipt.ci_run });
+            if (ci.path !== '.github/workflows/ci.yml' || ci.event !== 'push' || ci.head_branch !== 'main' ||
+                ci.head_repository?.full_name !== process.env.GITHUB_REPOSITORY || ci.head_sha !== receipt.sha ||
+                ci.status !== 'completed' || ci.conclusion !== 'success') {
+              throw new Error('CI did not pass for the testnet source commit.');
+            }
+            core.setOutput('digest', receipt.digest);
+            core.setOutput('tools', receipt.tools);
+            core.setOutput('sha', receipt.sha);
+            await core.summary.addRaw(`Checked testnet digest: \`${receipt.digest}\` at \`${receipt.sha}\`.\n`).write();
+
+  deploy-mainnet:
+    needs: verify-testnet
+    runs-on: self-hosted
+    timeout-minutes: 30
     environment: mainnet
     permissions:
       contents: read
-      packages: read
-
     env:
-      IMAGE: ghcr.io/apex-fusion/web3-mcp
-
+      CHECKED_SHA: ${{ needs.verify-testnet.outputs.sha }}
+      DIGEST: ${{ needs.verify-testnet.outputs.digest }}
+      TOOLS: ${{ needs.verify-testnet.outputs.tools }}
     steps:
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+      - uses: actions/checkout@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ needs.verify-testnet.outputs.sha }}
+          persist-credentials: false
 
-      - name: Validate image exists
-        run: docker pull ${{ env.IMAGE }}:${{ inputs.image_tag }}
-
-      - name: Deploy to Mainnet Hetzner VM
+      - name: Wait for the mainnet drain window
+        id: drain
+        env:
+          DEPLOY_USER: ${{ secrets.HETZNER_MAINNET_USER }}
+          DEPLOY_HOST: ${{ secrets.HETZNER_MAINNET_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.HETZNER_MAINNET_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.HETZNER_MAINNET_KNOWN_HOSTS }}
         run: |
-          echo "${{ secrets.HETZNER_MAINNET_SSH_KEY }}" > /tmp/deploy_key
-          chmod 600 /tmp/deploy_key
-          ssh -i /tmp/deploy_key -o StrictHostKeyChecking=no \
-            ${{ secrets.HETZNER_MAINNET_USER }}@${{ secrets.HETZNER_MAINNET_HOST }} \
-            "echo ${{ secrets.GITHUB_TOKEN }} | docker login ghcr.io -u ${{ github.actor }} --password-stdin && \
-             docker pull ${{ env.IMAGE }}:${{ inputs.image_tag }} && \
-             docker stop vector-mcp || true && \
-             docker rm vector-mcp || true && \
-             docker run -d \
-               --name vector-mcp \
-               --restart unless-stopped \
-               -p 127.0.0.1:3000:3000 \
-               --env-file /etc/vector-mcp/env \
-               ${{ env.IMAGE }}:${{ inputs.image_tag }}"
-          rm /tmp/deploy_key
+          guard=$(bash hosted/deploy/ssh-release.sh wait mainnet "$DIGEST" "$TOOLS")
+          printf 'route_guard=%s\n' "$guard" >> "$GITHUB_OUTPUT"
+
+      - name: Promote the verified digest and check the mainnet route
+        env:
+          ROUTE_GUARD: ${{ steps.drain.outputs.route_guard }}
+          DEPLOY_USER: ${{ secrets.HETZNER_MAINNET_USER }}
+          DEPLOY_HOST: ${{ secrets.HETZNER_MAINNET_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.HETZNER_MAINNET_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.HETZNER_MAINNET_KNOWN_HOSTS }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$CHECKED_SHA" ]]; then
+            echo 'The checked source does not match the testnet receipt.' >&2
+            exit 1
+          fi
+          bash hosted/deploy/ssh-release.sh deploy mainnet "$DIGEST" "$TOOLS" "$ROUTE_GUARD"

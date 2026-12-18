@@ -1,30 +1,82 @@
 name: Build and Deploy (Testnet)
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
 
-# One deploy at a time. Two pushes a few seconds apart (two merges) otherwise start two runs that race on the
-# VM's single `vector-mcp` container, and the loser's `docker run` fails on the name. A push that lands during a
-# deploy waits; of several waiting pushes only the newest deploys. A running deploy is never cancelled: a cancel
-# between `docker rm` and `docker run` would leave the VM with no container.
+permissions: {}
+
 concurrency:
   group: deploy-testnet
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
+  checked-commit:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: self-hosted
-    timeout-minutes: 10
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      sha: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check the current main commit and its CodeQL result, if present
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const sha = context.payload.workflow_run.head_sha;
+            const { data: ref } = await github.rest.git.getRef({ ...context.repo, ref: 'heads/main' });
+            if (!/^[0-9a-f]{40}$/.test(sha) || ref.object.sha !== sha) {
+              throw new Error('This CI run is not for the current main commit.');
+            }
+            const deadline = Date.now() + 180_000;
+            while (true) {
+              const [scans, checks] = await Promise.all([
+                github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+                  ...context.repo, head_sha: sha, branch: 'main', event: 'push',
+                }),
+                github.paginate(github.rest.checks.listForRef, {
+                  ...context.repo, ref: sha, filter: 'latest',
+                }),
+              ]);
+              const codeql = [...scans, ...checks].filter(item => item.name === 'CodeQL');
+              if (codeql.every(item => item.status === 'completed' && item.conclusion === 'success')) break;
+              if (Date.now() >= deadline || codeql.some(item => item.status === 'completed' && item.conclusion !== 'success')) {
+                throw new Error('CodeQL has not passed for this commit. Run testnet deploy again after it passes.');
+              }
+              await new Promise(done => setTimeout(done, 10_000));
+            }
+
+  build-images:
+    needs: checked-commit
+    runs-on: self-hosted
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
-
-    env:
-      IMAGE: ghcr.io/apex-fusion/web3-mcp
-
+    outputs:
+      digest: ${{ steps.go.outputs.digest }}
+      tools: ${{ steps.inventory.outputs.tools }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.checked-commit.outputs.sha }}
+          persist-credentials: false
+
+      - name: Record the checked tool inventory
+        id: inventory
+        run: |
+          tools=$(python3 hosted/deploy/release.py tools-digest hosted/contract/tool-schemas.snapshot.json)
+          printf 'tools=%s\n' "$tools" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -33,30 +85,87 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The Dockerfile runs `npm ci` and `npm run build`. The job does not build on the runner.
-      - name: Build and push Docker image
+      - name: Build and publish the TypeScript image for self-hosting
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ github.sha }}
+          tags: ghcr.io/apex-fusion/web3-mcp:${{ needs.checked-commit.outputs.sha }}
 
-      - name: Deploy to Hetzner VM
+      - name: Build and publish the hosted Go image
+        id: go
+        uses: docker/build-push-action@v6
+        with:
+          context: hosted
+          push: true
+          tags: ghcr.io/apex-fusion/web3-mcp-go:${{ needs.checked-commit.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.checked-commit.outputs.sha }}
+
+  deploy-testnet:
+    needs: [checked-commit, build-images]
+    runs-on: self-hosted
+    timeout-minutes: 30
+    environment: testnet
+    permissions:
+      contents: read
+    env:
+      CHECKED_SHA: ${{ needs.checked-commit.outputs.sha }}
+      DIGEST: ${{ needs.build-images.outputs.digest }}
+      TOOLS: ${{ needs.build-images.outputs.tools }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.checked-commit.outputs.sha }}
+          persist-credentials: false
+
+      - name: Wait for the testnet drain window
+        id: drain
+        env:
+          DEPLOY_USER: ${{ secrets.HETZNER_USER }}
+          DEPLOY_HOST: ${{ secrets.HETZNER_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
         run: |
-          echo "${{ secrets.HETZNER_SSH_KEY }}" > /tmp/deploy_key
-          chmod 600 /tmp/deploy_key
-          ssh -i /tmp/deploy_key -o StrictHostKeyChecking=no \
-            ${{ secrets.HETZNER_USER }}@${{ secrets.HETZNER_HOST }} \
-            "echo ${{ secrets.GITHUB_TOKEN }} | docker login ghcr.io -u ${{ github.actor }} --password-stdin && \
-             docker pull ${{ env.IMAGE }}:${{ github.sha }} && \
-             docker stop vector-mcp || true && \
-             docker rm vector-mcp || true && \
-             docker run -d \
-               --name vector-mcp \
-               --restart unless-stopped \
-               -p 127.0.0.1:3000:3000 \
-               --env-file /etc/vector-mcp/env \
-               ${{ env.IMAGE }}:${{ github.sha }}"
-          rm /tmp/deploy_key
+          guard=$(bash hosted/deploy/ssh-release.sh wait testnet "$DIGEST" "$TOOLS")
+          printf 'route_guard=%s\n' "$guard" >> "$GITHUB_OUTPUT"
+
+      - name: Refuse a superseded testnet run after the wait
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: ref } = await github.rest.git.getRef({ ...context.repo, ref: 'heads/main' });
+            if (ref.object.sha !== process.env.CHECKED_SHA) throw new Error('A newer main commit is available.');
+
+      - name: Deploy the checked digest and verify the testnet route
+        env:
+          ROUTE_GUARD: ${{ steps.drain.outputs.route_guard }}
+          DEPLOY_USER: ${{ secrets.HETZNER_USER }}
+          DEPLOY_HOST: ${{ secrets.HETZNER_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
+        run: bash hosted/deploy/ssh-release.sh deploy testnet "$DIGEST" "$TOOLS" "$ROUTE_GUARD"
+
+      - name: Record the digest that passed on testnet
+        env:
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          env = os.environ
+          receipt = dict(digest=env['DIGEST'], tools=env['TOOLS'], sha=env['CHECKED_SHA'],
+                         ci_run=env['SOURCE_RUN'], testnet_run=env['GITHUB_RUN_ID'],
+                         attempt=env['GITHUB_RUN_ATTEMPT'])
+          Path('tested-digest.json').write_text(json.dumps(receipt) + '\n')
+          with open(env['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              print(f"Testnet passed: `{receipt['digest']}` at `{receipt['sha']}`.", file=summary)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-digest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tested-digest.json
+          if-no-files-found: error

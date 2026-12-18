@@ -83,9 +83,10 @@ export async function spawnServer(envOverrides: Record<string, string> = {}): Pr
   let lastErr: Error | undefined;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const port = 4100 + Math.floor(Math.random() * 1800);
-    const child = spawn('node', ['build/index.js'], {
+    const binary = process.env.VECTOR_TEST_BUILDER_BINARY;
+    const child = spawn(binary || 'node', binary ? [] : ['build/index.js'], {
       cwd: PROJECT_ROOT,
-      env: { ...process.env, PORT: String(port), ...envOverrides },
+      env: { ...process.env, PORT: String(port), VECTOR_METRICS_ADDR: '127.0.0.1:0', ...envOverrides },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
 

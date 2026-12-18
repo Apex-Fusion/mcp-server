@@ -1,6 +1,7 @@
 // Sliding-window rate limiter for Vector MCP tools
 
 import { intEnv } from '../env.js';
+import { httpRateContext } from '../http-rate-feedback.js';
 
 export class RateLimiter {
   private calls: number[] = [];
@@ -16,12 +17,16 @@ export class RateLimiter {
     const now = Date.now();
     // Evict calls outside the window
     this.calls = this.calls.filter(t => now - t < this.windowMs);
-    if (this.calls.length >= this.maxCalls) {
-      const oldest = this.calls[0];
-      return { allowed: false, retryAfterMs: this.windowMs - (now - oldest) };
-    }
-    this.calls.push(now);
-    return { allowed: true };
+    const refused = this.calls.length >= this.maxCalls;
+    const retryAfterMs = refused ? this.windowMs - (now - this.calls[0]) : undefined;
+    if (!refused) this.calls.push(now);
+    httpRateContext.getStore()?.admission?.finish({
+      limit: this.maxCalls,
+      remaining: this.maxCalls - this.calls.length,
+      resetAtMs: this.calls[0] + this.windowMs,
+      retryAfterMs,
+    });
+    return refused ? { allowed: false, retryAfterMs } : { allowed: true };
   }
 }
 

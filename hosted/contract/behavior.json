@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "calls": [
+    {
+      "name": "vector_get_utxos",
+      "arguments": {},
+      "isError": true,
+      "text": "MCP error -32602: Input validation error: Invalid arguments for tool vector_get_utxos: Invalid input: expected string, received undefined at address"
+    },
+    {
+      "name": "vector_build_send_apex",
+      "arguments": { "amount": 0 },
+      "isError": true,
+      "text": "MCP error -32602: Input validation error: Invalid arguments for tool vector_build_send_apex: Invalid input: expected string, received undefined at changeAddress\nInvalid input: expected string, received undefined at recipientAddress\nToo small: expected number to be >=0.000001 at amount"
+    },
+    {
+      "name": "vector_build_identity_register",
+      "arguments": { "name": "", "controller": "abcdef", "keys": [{ "type": "bad", "purposes": [], "key": "not-hex" }], "valid_minutes": 0 },
+      "isError": true,
+      "text": "MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_register: Invalid input: expected string, received undefined at changeAddress\nexpected 64 hex characters at controller\nToo small: expected string to have >=1 characters at name\nInvalid option: expected one of \"Ed25519\"|\"P256\" at keys[0].type\nInvalid string: must match pattern /^[0-9a-fA-F]+$/ at keys[0].key\nToo small: expected array to have >=1 items at keys[0].purposes\nInvalid input: expected array, received undefined at parties\nToo small: expected number to be >=1 at valid_minutes"
+    },
+    {
+      "name": "vector_dry_run",
+      "arguments": {},
+      "isError": false,
+      "text": "Dry run failed: Provide either txCbor or outputs to evaluate"
+    },
+    {
+      "name": "vector_no_such_tool",
+      "arguments": {},
+      "isError": true,
+      "text": "MCP error -32602: Tool vector_no_such_tool not found"
+    }
+  ],
+  "unsigned": {
+    "heading": "**Unsigned TX CBOR:**",
+    "fields": { "tx_hash": "string", "fee": "string", "required_signers": "array" },
+    "signer": { "key_hash": "string", "roles": "array" }
+  }
+}

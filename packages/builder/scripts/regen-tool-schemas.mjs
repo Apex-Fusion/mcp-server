@@ -29,7 +29,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 // script behaves identically regardless of where it's invoked from (repo
 // root, packages/builder, or anywhere else).
 const SERVER_ENTRY = resolve(import.meta.dirname, '../build/index.js');
-const SNAPSHOT_PATH = resolve(import.meta.dirname, '../test/smoke/tool-schemas.snapshot.json');
+const SNAPSHOT_PATH = resolve(import.meta.dirname, '../../../hosted/contract/tool-schemas.snapshot.json');
 
 const PORT = 3939;
 const server = spawn('node', [SERVER_ENTRY], {
