@@ -68,25 +68,18 @@ Self-hosting instructions are below.
 
 ## Local signer (non-custodial path)
 
-`packages/signer` is a local MCP server that holds your key and signs transactions locally
-instead of handing your mnemonic to a shared host. It has **no network access by default**:
-stdio transport only, no Provider, no egress, so a key given to it never reaches a shared server
-or your model provider. One optional, read-only setting (`VECTOR_SIGNER_OGMIOS_URL`) lets it look
-up the inputs a transaction spends, so that its spend limit counts only what its own inputs fund.
+`packages/signer` is a local Go MCP server. Use `npx -y @apexfusion/vector-mcp-signer`
+or run its native executable directly. Only the launcher needs Node.js. The
+signer has **no network access by default**:
+stdio only, no listener and no submission. The optional `VECTOR_SIGNER_OGMIOS_URL`
+lets it look up the inputs a transaction spends. A failed lookup now stops
+signing by default. Before upgrading, [preserve the old spend log](packages/signer/README.md#upgrade-from-30x).
 Five tools: `vector_signer_get_address`, `vector_signer_get_public_key`, `vector_signer_decode_transaction`,
 `vector_signer_sign` (also for a transaction that other keys signed first), `vector_signer_get_spend_limits`.
 
-**In this codebase, this signer is the single signing point for every family the builder
-exposes.** The full non-custodial flow is live in this release for all of them:
-`vector_signer_get_address` → `build_*` → `vector_signer_sign` → `vector_submit_transaction` →
-`vector_await_transaction`. No step in that chain puts a mnemonic in front of a server running
-this code, or your model provider, for any tool. The build → submit → await half is E2E-proven
-on Vector testnet across the wallet/tx, smart-contract, agent-registry, and self-improvement
-families, including the first keyless-built proposal submission the deployed self-improvement
-module validator has ever accepted; see
-[`packages/signer/README.md`](packages/signer/README.md#known-limitations) for exactly what that
-testing does and does not exercise on the signer's side. **This describes the code, not every
-deployment of it** - see the deployment status note above.
+The builder never holds your key. The local signer returns signed CBOR, not
+a submission receipt. To submit a transaction, use `vector_submit_transaction`
+on the builder. Use `vector_await_transaction` to check confirmation.
 
 See [`packages/signer/README.md`](packages/signer/README.md) for configuration, tools, and known
 limitations.
@@ -402,7 +395,7 @@ confirmed with `vector_await_transaction`.
 
 The TypeScript builder remains available for self-hosting. The Go builder in `hosted/` uses
 the same [tool contract](hosted/contract/tool-schemas.snapshot.json). It does not need
-Node.js, a local wallet, or Kupo. Neither builder replaces the local TypeScript signer.
+Node.js, a local wallet, or Kupo. Neither builder replaces the local signer.
 The two builders can select different funding inputs. Check the returned transaction,
 fee, signers and outputs before you sign.
 
@@ -424,7 +417,7 @@ Requires Node.js >= 22 (matches `engines` in every `package.json` and the Docker
 
 ```bash
 npm install
-npm run build
+npm run build -w @apexfusion/vector-mcp-builder
 ```
 
 **Dependency advisories.** `npm audit` currently reports 1 low-severity advisory: an `esbuild`
@@ -495,7 +488,6 @@ For mainnet, use the mainnet endpoint table below. (No local setup needed if you
 ### Docker
 
 ```bash
-npm run build
 docker build -t vector-mcp .
 docker run -p 3000:3000 vector-mcp
 ```
@@ -736,9 +728,9 @@ Initial operator thresholds:
 
 ## Testing
 
-For the offline comparison, install the npm dependencies and build both servers. Run from
-the root on Linux with Node 22. The tests use disposable keys and loopback providers.
-They do not submit to a network.
+For the offline comparison, install the npm dependencies and build both servers
+and the Go signer. Use Linux with Node 22 and Go 1.26.10 or later. The tests use
+disposable keys and loopback providers. They do not submit to a network.
 
 ```bash
 npm ci
@@ -781,19 +773,21 @@ Requires `mnemonic.txt` in `packages/builder/` containing a **funded Vector test
 npm run test:smoke:signer
 ```
 
-Builds the local signer (`packages/signer`), boots it over stdio, and exercises all five of
-its tools, including the fail-closed audit-write-failure path and input resolution against a
-local Ogmios stand-in. No wallet, no external network. CI runs
-this on every PR alongside the two smoke tests above.
+Builds the local signer and checks all five tools over stdio, key generation,
+input resolution, audit failures and upgrades from the TypeScript signer.
+CI also tests the packed npm release with `npx`. It checks that the native
+Linux signer works without opening a socket. The offline comparison checks
+signed bytes separately from spend decisions at the same limits and prior spend.
 
 ```bash
 export VECTOR_SIGNER_MNEMONIC_FILE=/absolute/path/to/testnet-mnemonic.txt
+export VECTOR_SIGNER_AUDIT_LOG_PATH=/absolute/path/to/testnet-audit.json
 npm run test:integration:signer
 ```
 
-Requires a **funded Vector testnet** wallet. Builds a real unsigned transaction the way the
-hosted builder does (no key), then has the local signer decode, policy-check, and sign it
-against live chain data. **Never submits.** Never runs in CI. See
+Requires a **dedicated, funded Vector testnet** wallet. Builds a real transaction
+and signs it against the configured spend limits and audit log.
+**Never submits.** Never runs in CI. See
 [`packages/signer/README.md`](packages/signer/README.md#testing).
 
 ### The TypeScript compiler

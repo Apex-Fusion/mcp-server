@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import util from 'node:util';
-import { MnemonicKeySource, PrivateKeyKeySource } from '../src/keysource.ts';
+import { MnemonicKeySource, PrivateKeyKeySource } from './reference/keysource.ts';
 
 // Throwaway test mnemonic. Controls no funds. Never use outside tests.
 const TEST_MNEMONIC =

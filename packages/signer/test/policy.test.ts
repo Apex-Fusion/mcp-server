@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeOutflow, evaluate, outRefKey, RESOLUTION_OFF, type InputResolution, type ResolvedOutput, type SpendLimits } from '../src/policy.ts';
-import type { DecodedTx } from '../src/decode.ts';
+import { computeOutflow, evaluate, outRefKey, RESOLUTION_OFF, type InputResolution, type ResolvedOutput, type SpendLimits } from './reference/policy.ts';
+import type { DecodedTx } from './reference/decode.ts';
 
 const OWN = 'addr1own';
 const OTHER_OWN = 'addr1own_second_index';

@@ -12,7 +12,7 @@ import { pp, params, toNode, listen, identityConfig, withBuilder } from './offli
 import { CHAIN_TXS, CLAIM_TX, ESCROW_REF, POST_TX, SUBMIT_TX, chainFake, escrowUtxo, identityEscrow, submitted, supplierEnterprise } from '../../packages/builder/test/fixtures/escrow-identity.fixture.ts';
 import { uplcEvaluatingProvider } from '../../packages/builder/test/fixtures/uplc-node.fixture.ts';
 import { encodeVaultDatum, plutusAddressFromBech32 } from '../../packages/builder/src/vector/identity-codec.ts';
-import { signTransaction } from '../../packages/signer/src/sign.ts';
+import { signTransaction } from '../../packages/signer/test/reference/sign.ts';
 
 const key = CML.PrivateKey.generate_ed25519();
 const buyer = key.to_public().hash().to_hex();

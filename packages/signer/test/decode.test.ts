@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as CML from '@anastasia-labs/cardano-multiplatform-lib-nodejs';
-import { decodeTransaction } from '../src/decode.ts';
+import { decodeTransaction } from './reference/decode.ts';
 // /tx is an explicitly allowed pure subpath (boundary.test.ts's own
 // ALLOWLIST — /tx and /types are pure, /provider is network-capable). Used
 // below to build the exact same indefinite-length CBOR constructor shape

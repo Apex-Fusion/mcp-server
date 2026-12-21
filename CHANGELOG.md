@@ -332,6 +332,16 @@
 
 ### Changed
 
+- The local signer, version 3.1.0, runs in Go. The npm package includes native
+  executables for Linux, macOS and Windows on x64 and ARM64, Linux on ARMv7
+  and Windows on x86. The `npx` commands, `build/index.js`, five tools and
+  audit JSON format stay the same. A raw key must control its payment address.
+  - **Before upgrading**, stop the old signer and save its log outside npm.
+    The default log moves to the home directory. Use `migrate-audit` to copy
+    a saved log. See the [upgrade instructions](packages/signer/README.md#upgrade-from-30x).
+  - A failed Ogmios lookup now stops signing unless the operator permits a
+    bounded fallback. The offline rule includes donations, deposits and the
+    risk of losing collateral. The signer refuses an unbounded loss.
 - **`vector_delegation_request_cosign` takes a Delegate transaction that the delegator side signed (route contract, version 2).** The
   request now carries the signatures of the delegator side: for each required signer of the body except the delegate key, and for the
   principal key of the datum, exactly one vkey witness that verifies over the body hash. An agent can refuse a request without them with

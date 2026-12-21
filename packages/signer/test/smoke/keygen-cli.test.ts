@@ -1,21 +1,15 @@
-// `keygen`, exercised through the BUILT entry point: the file `npx` runs. This
-// lives under smoke/ because it needs build/index.js, which `npm run
-// test:smoke:signer` builds first. The generateKey() logic itself is covered
-// by test/keygen.test.ts.
+// Test the real descriptors that the npx launcher passes to the native signer.
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import * as CML from '@anastasia-labs/cardano-multiplatform-lib-nodejs';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../reference/config.ts';
 
 const ENTRY = fileURLToPath(new URL('../../build/index.js', import.meta.url));
-// Preloads that make stdout slow to take a write, and make it refuse one (see the files).
-const SLOW_STDOUT = fileURLToPath(new URL('./slow-stdout.cjs', import.meta.url));
-const FAILING_STDOUT = fileURLToPath(new URL('./failing-stdout.cjs', import.meta.url));
 
 interface RunResult {
   code: number | null;
@@ -26,17 +20,25 @@ interface RunResult {
 // Runs `keygen` the way a first-time member would: no signer configuration of
 // any kind in the environment, stdin closed, in a directory we can inspect
 // afterwards.
-function runKeygen(cwd: string, nodeArgs: string[] = []): Promise<RunResult> {
+function runKeygen(cwd: string, output: 'pipe' | 'slow' | 'read-only' = 'pipe'): Promise<RunResult> {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const name of Object.keys(env)) {
     if (name.toUpperCase().startsWith('VECTOR_SIGNER_')) delete env[name];
   }
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [...nodeArgs, ENTRY, 'keygen'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const fd = output === 'read-only' ? openSync(ENTRY, 'r') : undefined;
+    const child = spawn(process.execPath, [ENTRY, 'keygen'], { cwd, env, stdio: ['ignore', fd ?? 'pipe', 'pipe'] });
+    if (fd !== undefined) closeSync(fd);
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')));
-    child.stderr.on('data', (c: Buffer) => (stderr += c.toString('utf8')));
+    // Delay the reader until the process has exited. The one-shot output
+    // fits in the pipe and must not be lost on shutdown.
+    if (output === 'slow') {
+      child.stdout!.pause();
+      child.once('exit', () => child.stdout!.resume());
+    }
+    child.stdout?.on('data', (c: Buffer) => (stdout += c.toString('utf8')));
+    child.stderr!.on('data', (c: Buffer) => (stderr += c.toString('utf8')));
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error(`keygen did not exit within 20s (a server that started instead would wait on stdin). stderr: ${stderr}`));
@@ -127,10 +129,8 @@ describe('vector-mcp-signer keygen (built entry point)', () => {
     assert.equal(addr.staking_cred(), undefined);
   });
 
-  // The key is on one line, once. process.exit() straight after write() drops what a pipe has not yet delivered; the command exits from the
-  // callback of the write. With the preload, stdout takes the write 300 ms late: the whole output still arrives, and the code is 0.
-  test('exits only once stdout has taken the line: a stdout that is slow to take it still gets all of it', async () => {
-    const slow = await runKeygen(cwd, ['--require', SLOW_STDOUT]);
+  test('a slow reader receives the entire key exactly once', async () => {
+    const slow = await runKeygen(cwd, 'slow');
     assert.equal(slow.code, 0, `stderr: ${slow.stderr}`);
     assert.equal(slow.stderr, '');
     const { VECTOR_SIGNER_PRIVATE_KEY: key, VECTOR_SIGNER_ADDRESS: address } = assignments(slow.stdout);
@@ -150,7 +150,7 @@ describe('vector-mcp-signer keygen (built entry point)', () => {
     assert.equal(countOf(slow.stdout, key), 1);
   });
   test('a stdout that refuses the write is an exit code of 1 and a line on stderr that says so without saying what was to be written', async () => {
-    const failed = await runKeygen(cwd, ['--require', FAILING_STDOUT]);
+    const failed = await runKeygen(cwd, 'read-only');
     assert.equal(failed.code, 1);
     assert.equal(failed.stdout, '');
     assert.equal(failed.stderr, 'vector-mcp-signer keygen: could not write to stdout; run it again.\n');

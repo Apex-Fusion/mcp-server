@@ -9,8 +9,9 @@ COPY packages/builder/package.json ./packages/builder/
 # missing script fails the build here rather than shipping a broken image.
 COPY scripts/ ./scripts/
 RUN npm ci
-COPY packages/ ./packages/
-RUN npm run build
+COPY packages/shared/ ./packages/shared/
+COPY packages/builder/ ./packages/builder/
+RUN npm run build -w @apexfusion/vector-mcp-builder
 
 FROM node:22-alpine
 WORKDIR /app

@@ -4,9 +4,9 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as CML from '@anastasia-labs/cardano-multiplatform-lib-nodejs';
-import { ogmiosInputResolver, resolveInputs, type InputResolver } from '../src/resolve.ts';
-import { RESOLUTION_OFF, type ResolvedOutput } from '../src/policy.ts';
-import type { DecodedInput, DecodedTx } from '../src/decode.ts';
+import { ogmiosInputResolver, resolveInputs, type InputResolver } from './reference/resolve.ts';
+import { RESOLUTION_OFF, type ResolvedOutput } from './reference/policy.ts';
+import type { DecodedInput, DecodedTx } from './reference/decode.ts';
 
 /** The configured URL carries a token: no error may repeat it. */
 const OGMIOS = 'https://ogmios.example/rpc?token=hunter2';

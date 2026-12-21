@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-// This is a text scan over src/'s import graph, package.json's declared
+// This checks the TypeScript reference used by the offline comparisons,
 // dependencies, and a fixed list of ambient-global patterns — not a sandbox,
 // and not a proof that no sequence of JavaScript could ever reach the
 // network from this package. What it reliably catches: an accidentally
@@ -16,12 +16,9 @@ import { join } from 'node:path';
 // by construction — closing every such route is not a fixed-pattern problem,
 // so it is not this file's job. Catching deliberate evasion is a code-review
 // responsibility; this file's job is to make the accidental and the casual
-// loud and immediate. See the README for the specific evasions verified
-// against this file. Within that narrower, accurate scope, weakening these
-// assertions — narrowing FORBIDDEN_IMPORTS, loosening a pattern, deleting a
-// check — still defeats the purpose they do serve.
+// loud and immediate.
 //
-// One module is allowed to reach the network: src/resolve.ts, the optional
+// One reference module may reach the network: resolve.ts, the optional
 // input resolution (off unless VECTOR_SIGNER_OGMIOS_URL is set). It is the
 // only file that may name `fetch` at all, it may not import the key source,
 // the signer, the config or the audit log, and it names one JSON-RPC method:
@@ -29,7 +26,7 @@ import { join } from 'node:path';
 // below still applies to it in full.
 
 const PKG_DIR = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
-const SRC_DIR = join(PKG_DIR, 'src');
+const SRC_DIR = join(PKG_DIR, 'test', 'reference');
 const NETWORK_MODULE = join(SRC_DIR, 'resolve.ts');
 
 const FORBIDDEN_IMPORTS = [
@@ -136,7 +133,7 @@ function quotedForms(specifier: string): string[] {
   return [`'${specifier}'`, `"${specifier}"`, `\`${specifier}\``];
 }
 
-describe('signer has no network capability outside the one input-resolution module', () => {
+describe('TypeScript reference has no network capability outside input resolution', () => {
   test('no source file imports a network-capable module', () => {
     const offenders: string[] = [];
     for (const file of sourceFiles(SRC_DIR)) {

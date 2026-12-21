@@ -8,10 +8,10 @@ import { UPLC } from '../../packages/builder/test/fixtures/uplc-node.fixture.ts'
 import { deriveActivityTokenName, deriveCritiqueTokenName, deriveEndorsementTokenName, deriveProposalTokenName } from '../../packages/builder/src/vector/gov-codec.ts';
 import { identifierFromSeed } from '../../packages/builder/src/vector/identity-chain.ts';
 import { TOKEN_PREFIX } from '../../packages/builder/src/vector/jury-codec.ts';
-import { loadConfig } from '../../packages/signer/src/config.ts';
-import { decodeTransaction, type DecodedTx } from '../../packages/signer/src/decode.ts';
-import { evaluate, type InputResolution, type PolicyDecision as SignerDecision, type ResolvedOutput, type SpendLimits } from '../../packages/signer/src/policy.ts';
-import { signTransaction } from '../../packages/signer/src/sign.ts';
+import { loadConfig } from '../../packages/signer/test/reference/config.ts';
+import { decodeTransaction, type DecodedTx } from '../../packages/signer/test/reference/decode.ts';
+import { evaluate, type InputResolution, type PolicyDecision as SignerDecision, type ResolvedOutput, type SpendLimits } from '../../packages/signer/test/reference/policy.ts';
+import { signTransaction } from '../../packages/signer/test/reference/sign.ts';
 
 const pp = fixtureProtocolParameters();
 const costModels = createCostModels(pp.costModels);
@@ -101,28 +101,82 @@ function checkValidity(body: CML.TransactionBody, facts: any, zero: number) {
   return { lower: lower !== undefined, upper: upper !== undefined };
 }
 
-const alreadySpent = 4_000_000n;
+export const alreadySpent = 4_000_000n;
 const claimLimits: SpendLimits = { perTxLovelace: 50_340_000n, dailyLovelace: 100_000_000n };
-const policyModes = ['resolved', 'unresolved'] as const;
+export const policyModes = ['resolved', 'unresolved'] as const;
 type PolicyMode = typeof policyModes[number];
 type PolicyRun = (limits: SpendLimits) => SignerDecision;
-interface Boundary { at: boolean; belowPerTx: boolean | null; belowDaily: boolean | null }
+interface Boundary { at: boolean; belowPerTx: boolean; belowDaily: boolean }
 
 function boundary(outflow: bigint, run: PolicyRun): Boundary {
   const exact = { perTxLovelace: outflow, dailyLovelace: alreadySpent + outflow };
   return {
     at: run(exact).allowed,
-    belowPerTx: outflow === 0n ? null : run({ ...exact, perTxLovelace: outflow - 1n }).allowed,
-    belowDaily: outflow === 0n ? null : run({ ...exact, dailyLovelace: exact.dailyLovelace - 1n }).allowed,
+    belowPerTx: run({ ...exact, perTxLovelace: outflow - 1n }).allowed,
+    belowDaily: run({ ...exact, dailyLovelace: exact.dailyLovelace - 1n }).allowed,
   };
+}
+
+type BudgetDecision = 'allowed' | 'per-tx' | 'daily';
+export type SpendTrial = {
+  name: string;
+  limits: SpendLimits;
+  defaults: boolean;
+  legacyAllowed: boolean;
+  outcome: BudgetDecision | 'unknown-collateral' | 'invalid-cap';
+};
+
+function atLimits(outflow: bigint, limits: SpendLimits): BudgetDecision {
+  if (outflow > limits.perTxLovelace) return 'per-tx';
+  if (alreadySpent + outflow > limits.dailyLovelace) return 'daily';
+  return 'allowed';
+}
+
+function spendTrials(run: PolicyRun, defaultLimits: SpendLimits, legacy: bigint, conservative: bigint | null,
+  reference: PolicyDecision | undefined, context: string): SpendTrial[] {
+  const trials: SpendTrial[] = [];
+  const tested = new Set<string>();
+  function add(name: string, limits: SpendLimits, defaults = false) {
+    const key = `${defaults}:${limits.perTxLovelace}:${limits.dailyLovelace}`;
+    if (tested.has(key)) return;
+    tested.add(key);
+    const legacyAllowed = run(limits).allowed;
+    assert.equal(legacyAllowed, atLimits(legacy, limits) === 'allowed', `${context} ${name}: 3.0.1 decision`);
+    // A zero debit has no valid per-transaction cap one lovelace below it.
+    // Check rejection of the negative configuration, not a spend decision.
+    const outcome = limits.perTxLovelace < 0n ? 'invalid-cap'
+      : conservative === null ? 'unknown-collateral' : atLimits(conservative, limits);
+    assert.ok(outcome !== 'allowed' || legacyAllowed, `${context} ${name}: Go must not allow more than 3.0.1`);
+    trials.push({ name, limits, defaults, legacyAllowed, outcome });
+  }
+  add('default', defaultLimits, true);
+  add('50.34 AP3X', claimLimits);
+
+  const nonBinding = 45_000_000_000_000_000n;
+  function around(label: string, outflow: bigint | null | undefined) {
+    if (outflow == null) return; // With no finite bound, exercise every legacy cap and require refusal.
+    add(`${label} per-tx exact`, { perTxLovelace: outflow, dailyLovelace: nonBinding });
+    add(`${label} per-tx minus one`, { perTxLovelace: outflow - 1n, dailyLovelace: nonBinding });
+    add(`${label} daily exact`, { perTxLovelace: nonBinding, dailyLovelace: alreadySpent + outflow });
+    add(`${label} daily minus one`, { perTxLovelace: nonBinding, dailyLovelace: alreadySpent + outflow - 1n });
+  }
+  around('3.0.1', legacy);
+  around('conservative', conservative);
+  // Use the same numerical caps on both builds, even if funding and fees
+  // change the debit. Also check the Go build's own exact thresholds.
+  around('TS builder 3.0.1', reference?.outflow);
+  around('TS builder conservative', reference?.goOutflow);
+  return trials;
 }
 
 type PolicyDecision = {
   rule: SignerDecision['rule'];
   outflow: bigint;
+  goOutflow: bigint | null; // Only resolution can bound undeclared collateral.
   atDefault: boolean;
   at50_34: boolean;
   boundary: Boundary;
+  trials: SpendTrial[];
 };
 
 type SignerEvidence = {
@@ -152,8 +206,9 @@ export type BuildPolicyProof = {
 
 type PolicyComparison = { key: string; reference?: BuildPolicyProof };
 
-function checkPolicy(decoded: DecodedTx, spent: UTxO[], collateral: UTxO[], changeAddress: string, wallet: string,
-  required: ReadonlySet<string>, keys: Map<string, CML.PrivateKey>, checkClaim: boolean, comparison?: PolicyComparison) {
+function checkPolicy(body: CML.TransactionBody, decoded: DecodedTx, spent: UTxO[], collateral: UTxO[],
+  changeAddress: string, wallet: string, required: ReadonlySet<string>, keys: Map<string, CML.PrivateKey>,
+  checkClaim: boolean, comparison?: PolicyComparison) {
   const outputs = new Map<string, ResolvedOutput>();
   for (const u of [...spent, ...collateral]) outputs.set(ref(u), { address: u.address, paymentKeyHash: keyOf(u), lovelace: u.assets.lovelace });
   const defaultLimits = loadConfig({ VECTOR_SIGNER_PRIVATE_KEY: keys.get(wallet)!.to_bech32(), VECTOR_SIGNER_ADDRESS: changeAddress }).limits;
@@ -161,6 +216,9 @@ function checkPolicy(decoded: DecodedTx, spent: UTxO[], collateral: UTxO[], chan
   const sum = (rows: UTxO[]) => rows.reduce((n, u) => n + u.assets.lovelace, 0n);
   const sponsorInputs = spent.filter(u => outputs.get(ref(u))!.paymentKeyHash === wallet);
   const sponsorReturn = decoded.outputs.reduce((n, o) => o.address === changeAddress ? n + o.lovelace : n, 0n);
+  const collateralTotal = body.total_collateral();
+  // verifyBuild rejects certificates and proposals, so no deposits apply.
+  const donation = body.donation() ?? 0n;
   const policy: BuildPolicyProof = { defaultLimits, fee: decoded.fee, sponsorInputLovelace: sum(sponsorInputs),
     sponsorInputRefs: sponsorInputs.map(ref), sponsorReturn, signers: [] };
   const reference = comparison?.reference;
@@ -194,7 +252,11 @@ function checkPolicy(decoded: DecodedTx, spent: UTxO[], collateral: UTxO[], chan
     const assetMovements = decoded.outputs.flatMap(o => o.address === address ? [] : o.assets.map(a => ({ ...a, toAddress: o.address })));
     const expectedOwn = [evidence.validDebit, evidence.collateralDebit, evidence.feeFloor].reduce((n, risk) => n > risk ? n : risk, 0n);
     const expectedFallback = outsideSponsorAndSigner + (walletKey ? 0n : sponsorReturn) + decoded.fee;
-    const verify = (mode: PolicyMode, expected: bigint, resolution?: InputResolution): PolicyDecision => {
+    const successBound = expectedFallback + donation;
+    const failureBound = (collateralTotal ?? 0n) + (decoded.collateralReturn?.lovelace ?? 0n) - collateralReturn;
+    const offlineBound = collateral.length && collateralTotal === undefined ? null
+      : successBound > failureBound ? successBound : failureBound;
+    const verify = (mode: PolicyMode, expected: bigint, goOutflow: bigint | null, resolution?: InputResolution): PolicyDecision => {
       const run: PolicyRun = limits => evaluate(decoded, [address], limits, alreadySpent, resolution);
       const fixed = run(defaultLimits);
       const at50_34 = run(claimLimits);
@@ -203,14 +265,16 @@ function checkPolicy(decoded: DecodedTx, spent: UTxO[], collateral: UTxO[], chan
       assert.equal(fixed.netOutflowLovelace, expected, `${keyHash} ${mode}: signer outflow`);
       assert.deepEqual(fixed.assetMovements, assetMovements, `${keyHash} ${mode}: signer asset movements`);
       const ownBoundary = boundary(expected, run);
-      assert.deepEqual(ownBoundary, { at: true, belowPerTx: expected === 0n ? null : false, belowDaily: expected === 0n ? null : false },
+      assert.deepEqual(ownBoundary, { at: true, belowPerTx: false, belowDaily: false },
         `${keyHash} ${mode}: signer cap boundary`);
-      const decision: PolicyDecision = { rule, outflow: expected, atDefault: fixed.allowed, at50_34: at50_34.allowed, boundary: ownBoundary };
+      const context = `${comparison?.key ?? decoded.txHashHex}: ${keyHash} ${mode}`;
+      const trials = spendTrials(run, defaultLimits, expected, goOutflow, reference?.signers[i][mode], context);
+      const decision: PolicyDecision = { rule, outflow: expected, goOutflow, atDefault: fixed.allowed,
+        at50_34: at50_34.allowed, boundary: ownBoundary, trials };
       if (reference) {
         const before = reference.signers[i];
         const previous = before[mode];
         const common = previous.outflow === expected ? ownBoundary : boundary(previous.outflow, run);
-        const context = `${comparison!.key}: ${keyHash} ${mode}`;
         if (previous.outflow !== expected || previous.atDefault !== decision.atDefault || previous.at50_34 !== decision.at50_34) {
           const note = {
             keyHash, mode, outflow: { ts: previous.outflow, go: expected },
@@ -247,9 +311,8 @@ function checkPolicy(decoded: DecodedTx, spent: UTxO[], collateral: UTxO[], chan
             assert.equal(decision.at50_34, previous.at50_34, `${context}: 50.34 AP3X cap decision changed`);
           });
         }
-        assert.deepEqual(common, { at: expected <= previous.outflow,
-          belowPerTx: previous.outflow === 0n ? null : expected < previous.outflow,
-          belowDaily: previous.outflow === 0n ? null : expected < previous.outflow }, `${context}: decisions at the reference caps`);
+        assert.deepEqual(common, { at: expected <= previous.outflow, belowPerTx: expected < previous.outflow,
+          belowDaily: expected < previous.outflow }, `${context}: decisions at the reference caps`);
       }
       if (checkClaim && walletKey) {
         findings.push(() => assert.equal(at50_34.allowed, true, `50 AP3X claim at the 50.34 AP3X cap (${mode}): ${at50_34.reason}`));
@@ -257,9 +320,10 @@ function checkPolicy(decoded: DecodedTx, spent: UTxO[], collateral: UTxO[], chan
       return decision;
     };
     policy.signers.push({ keyHash, address, evidence,
-      resolved: verify('resolved', expectedOwn, resolved), unresolved: verify('unresolved', expectedFallback) });
+      resolved: verify('resolved', expectedOwn, expectedOwn, resolved),
+      unresolved: verify('unresolved', expectedFallback, offlineBound) });
   }
-  if (paired.length) console.log(JSON.stringify({ policy: comparison!.key, defaultLimits, claimLimits, alreadySpent, changed: paired },
+  if (paired.length && process.env.VECTOR_COMPARE_COSTS) console.log(JSON.stringify({ policy: comparison!.key, defaultLimits, claimLimits, alreadySpent, changed: paired },
     (_key, value) => typeof value === 'bigint' ? value.toString() : value));
   for (const check of findings) check();
   return policy;
@@ -470,12 +534,14 @@ export async function verifyBuild(hex: string, facts: any, state: UTxO[], change
   assert.deepEqual(new Set(declaredSigners), required, 'incorrect advertised signer set');
 
   let signed = hex;
+  const signingSteps: { keyHash: string; signed: string }[] = [];
   for (const hash of required) {
     const key = keys.get(hash);
     assert.ok(key, `fixture has no signing key ${hash}`);
     const result = signTransaction(signed, key.to_bech32());
     assert.equal(result.txHashHex, decoded.txHashHex);
     signed = result.signedCborHex;
+    signingSteps.push({ keyHash: hash, signed });
   }
   const signedTx = CML.Transaction.from_cbor_hex(signed), signedWs = signedTx.witness_set();
   assert.equal(signedTx.body().to_cbor_hex(), body.to_cbor_hex(), 'signer changed the body bytes');
@@ -540,7 +606,7 @@ export async function verifyBuild(hex: string, facts: any, state: UTxO[], change
     assert.ok(index >= 0, 'claim output does not hold the advertised stake and token');
     assert.equal(facts.claim_utxo, `${decoded.txHashHex}#${index}`);
   }
-  const policy = checkPolicy(decoded, spent, collateral, changeAddress, wallet, required, keys, checkClaim, comparison);
+  const policy = checkPolicy(body, decoded, spent, collateral, changeAddress, wallet, required, keys, checkClaim, comparison);
   const norm = normalize(state, history, changeAddress, facts, validity.lower || validity.upper ? zero : undefined);
   const metadata = aux?.metadata();
   const effects = {
@@ -563,5 +629,5 @@ export async function verifyBuild(hex: string, facts: any, state: UTxO[], change
       data: norm.datum(redeemers.get(pointer(tag, index))?.data().to_cbor_hex(), null) }))),
     metadata: byMeaning(items(metadata?.labels()).map(label => [label.toString(), items(metadata!.get_all(label)).map(metadatum)])),
   };
-  return { hex, decoded, body, facts, signed, cost, effects, policy };
+  return { hex, decoded, body, facts, signed, signingSteps, cost, effects, policy };
 }

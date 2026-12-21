@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadConfig } from '../src/config.ts';
-import { MnemonicKeySource } from '../src/keysource.ts';
+import { loadConfig } from './reference/config.ts';
+import { MnemonicKeySource } from './reference/keysource.ts';
 
 // Throwaway test mnemonic, shared with keysource.test.ts and sign.test.ts.
 // Controls no funds. Never use outside tests.

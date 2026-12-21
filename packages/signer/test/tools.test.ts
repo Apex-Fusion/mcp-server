@@ -8,13 +8,13 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as CML from '@anastasia-labs/cardano-multiplatform-lib-nodejs';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { registerSignerTools } from '../src/tools.ts';
-import { MnemonicKeySource } from '../src/keysource.ts';
-import { publicKeyOf, signTransaction } from '../src/sign.ts';
-import { decodeTransaction, type DecodedInput } from '../src/decode.ts';
-import { outRefKey, type ResolvedOutput } from '../src/policy.ts';
-import type { InputResolver } from '../src/resolve.ts';
-import type { SignerConfig } from '../src/config.ts';
+import { registerSignerTools } from './reference/tools.ts';
+import { MnemonicKeySource } from './reference/keysource.ts';
+import { publicKeyOf, signTransaction } from './reference/sign.ts';
+import { decodeTransaction, type DecodedInput } from './reference/decode.ts';
+import { outRefKey, type ResolvedOutput } from './reference/policy.ts';
+import type { InputResolver } from './reference/resolve.ts';
+import type { SignerConfig } from './reference/config.ts';
 
 // Throwaway test mnemonic, shared with the other signer tests. Controls no funds.
 const TEST_MNEMONIC = 'test walk nut penalty hip pave soap entry language right filter choice';
