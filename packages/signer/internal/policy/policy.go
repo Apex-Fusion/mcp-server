@@ -3,7 +3,6 @@ package policy
 import (
 	"fmt"
 	"math/big"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -17,11 +16,16 @@ const (
 	resolutionOff  = "input resolution is off (VECTOR_SIGNER_OGMIOS_URL is not set)"
 )
 
-type Limits struct{ PerTx, Daily *big.Int }
+type Limits struct {
+	PerTx, Daily *big.Int
+	// Opt-in applies to failed lookups, never to an unbounded loss.
+	AllowFallback bool
+}
 
 type Decision struct {
 	Outflow            *big.Int
 	Assets             int
+	Unbounded          bool
 	Rule, Note, Reason string
 }
 
@@ -44,10 +48,12 @@ func Evaluate(t *tx.Transaction, address, keyHash string, limits Limits, committ
 	if !strings.HasPrefix(address, "addr") {
 		address = ""
 	}
-	d := outflow(t, address, strings.ToLower(keyHash), resolution)
+	d := outflow(t, address, strings.ToLower(keyHash), resolution, limits.AllowFallback)
 	switch {
 	case address == "":
 		d.Reason = "No own address available, so change cannot be distinguished from outflow. Refusing."
+	case d.Reason != "":
+		return d
 	case d.Outflow.Cmp(limits.PerTx) > 0:
 		d.Reason = fmt.Sprintf("Net outflow %s AP3X exceeds the per-transaction limit of %s AP3X.",
 			Amount(d.Outflow), Amount(limits.PerTx))
@@ -65,14 +71,41 @@ func Evaluate(t *tx.Transaction, address, keyHash string, limits Limits, committ
 	return d
 }
 
-func outflow(t *tx.Transaction, address, keyHash string, resolution Resolution) Decision {
+func outflow(t *tx.Transaction, address, keyHash string, resolution Resolution, allowFallback bool) Decision {
 	var spent, collateral, term big.Int
 	fundsInput, fallback := inputTotals(t, keyHash, resolution, &spent, &collateral)
+	complete := fallback == ""
+	if complete {
+		for _, refund := range t.Refunds {
+			if refund.KeyHash == "" || refund.KeyHash != keyHash {
+				continue
+			}
+			if refund.Implicit {
+				fallback = "a certificate returns a deposit to this signer's key"
+				break
+			}
+			// Like a withdrawal, a returned deposit can fund an outgoing payment.
+			spent.Add(&spent, term.SetUint64(refund.Lovelace))
+		}
+	}
 	d := Decision{Outflow: new(big.Int), Rule: "own-inputs", Note: ownInputsNote}
 	if fallback != "" {
 		d.Rule, d.Note = "all-outputs", allOutputsNote+", because "+fallback
+		if !complete && (resolution.resolved || resolution.why != "") && !allowFallback {
+			d.Reason = "Input resolution is required: " + fallback + "."
+		}
 		d.Outflow.SetUint64(t.Fee)
+		d.Outflow.Add(d.Outflow, term.SetUint64(t.Donation))
+		d.Outflow.Add(d.Outflow, &t.Deposits)
+		if t.Deposits.Sign() != 0 || t.Donation != 0 {
+			d.Note += "; includes treasury donations and explicit deposits"
+		}
+		if t.UnknownDeposit {
+			d.Unbounded = true
+			d.Reason = "A certificate deposit has no explicit amount and the wallet debit cannot be determined."
+		}
 	} else if fundsInput {
+		// Input debit already accounts for donations and deposits.
 		d.Outflow.SetUint64(t.Fee)
 	}
 
@@ -88,21 +121,39 @@ func outflow(t *tx.Transaction, address, keyHash string, resolution Resolution) 
 			d.Outflow.Add(d.Outflow, term.SetUint64(output.Lovelace))
 		}
 	}
-	if fallback != "" {
-		return d
-	}
-
-	for _, withdrawal := range t.Withdrawals {
-		if withdrawal.KeyHash != "" && withdrawal.KeyHash == keyHash {
-			spent.Add(&spent, term.SetUint64(withdrawal.Lovelace))
+	if fallback == "" {
+		for _, withdrawal := range t.Withdrawals {
+			if withdrawal.KeyHash != "" && withdrawal.KeyHash == keyHash {
+				spent.Add(&spent, term.SetUint64(withdrawal.Lovelace))
+			}
+		}
+		if spent.Cmp(d.Outflow) > 0 {
+			d.Outflow.Set(&spent)
 		}
 	}
-	if back := t.CollateralReturn; back != nil && address != "" && back.Address == address {
-		collateral.Sub(&collateral, term.SetUint64(back.Lovelace))
+
+	// is_valid is outside the signed body. Count the worse of the two
+	// outcomes, never the sum of normal spend and collateral loss.
+	back := t.CollateralReturn
+	if complete {
+		if back != nil && address != "" && back.Address == address {
+			collateral.Sub(&collateral, term.SetUint64(back.Lovelace))
+		}
+	} else if len(t.Collateral) != 0 {
+		if t.TotalCollateral == nil {
+			d.Unbounded = true
+			d.Reason = "Collateral exposure is unknown. Resolve all inputs or include total collateral."
+			return d
+		}
+		// The ledger checks total = sum(collateral inputs) - collateral
+		// return. With no owner information assume we fund every input.
+		collateral.SetUint64(*t.TotalCollateral)
+		if back != nil && back.Address != address {
+			collateral.Add(&collateral, term.SetUint64(back.Lovelace))
+		}
 	}
-	// Is-valid is outside the signed body. Count the worse of normal spend and collateral loss.
-	if spent.Cmp(d.Outflow) > 0 {
-		d.Outflow.Set(&spent)
+	if len(t.Collateral) != 0 && fallback != "" {
+		d.Note += "; also covers the larger loss if collateral is taken"
 	}
 	if collateral.Cmp(d.Outflow) > 0 {
 		d.Outflow.Set(&collateral)
@@ -132,9 +183,6 @@ func inputTotals(t *tx.Transaction, keyHash string, resolution Resolution, spent
 				fundsInput = true
 			}
 		}
-	}
-	if keyHash != "" && slices.Contains(t.RefundKeys, keyHash) {
-		return false, "a certificate returns a deposit to this signer's key"
 	}
 	return fundsInput, ""
 }

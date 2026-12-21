@@ -205,7 +205,8 @@ async function extract(tool: string, text: string, address: string, key: string)
   for (const row of verified.required_signers) checkFields(row,contract.unsigned.signer);
   const reference = policies.get(key);
   const checked = await verifyBuild(hex, verified, state, address, fixtureKeys, zero, spentOutputs, {key,reference});
-  await signerProof.check(checked, fixtureKeys);
+  // Resolve inputs before the scenario advances its loopback ledger.
+  await signerProof.check(checked, fixtureKeys, `${reference ? 'Go' : 'TypeScript'} builder ${key}`);
   if (!reference) policies.set(key,checked.policy);
   return {...checked, facts};
 }
@@ -418,6 +419,7 @@ try {
   const url=`http://127.0.0.1:${await listen(upstream)}`;
   signerProof.endpoint = url;
   async function compare(config:Record<string,string>,run:typeof exercise) {
+    policies.clear();
     const ts=await withBuilder(undefined,url,config,run);
     console.log(`TypeScript: ${ts.size} ${run.name} results`);
     if (process.argv[2]) {
@@ -440,9 +442,13 @@ try {
     stake.REPUTATION_REF_UTXO,stake.PARAMS_UTXO,stake.CROSS_REFS_UTXO);
   await compare(moduleEnvironment(dir),mainnet);
   assert.deepEqual([...exercised].sort(), Object.keys(SNAPSHOT).filter(n=>n.startsWith('vector_build_')).sort());
-  console.log(`${exercised.size} distinct builders completed with signed ledger checks; ${signerProof.count} Go signer decisions match`);
+  const { paths, signatures, refusals, invalidCaps, unknownCollateral, higherBound } = signerProof.counts;
+  console.log(`${exercised.size} distinct builders completed with signed ledger checks`);
+  const scope = process.argv[2] ? 'both builders' : 'TypeScript builder only';
+  console.log(`Go signer (${scope}): ${signatures} byte-equal signature checks across ${paths} signer/mode paths.`);
+  console.log(`${signatures + refusals} spend decisions: ${signatures} allowed and ${refusals} refused. ${invalidCaps} negative-cap startup refusals.`);
+  console.log(`Additional refusals against 3.0.1: ${unknownCollateral} for unknown collateral and ${higherBound} for a higher bound.`);
 } finally {
-  await signerProof.close();
   upstream.close();
   rmSync(dir,{recursive:true,force:true});
 }

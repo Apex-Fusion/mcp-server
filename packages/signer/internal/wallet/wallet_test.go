@@ -130,6 +130,9 @@ func TestRawPaymentCredential(t *testing.T) {
 	}{
 		{"base with script stake", 0x21, hash, make([]byte, 28), true},
 		{"legacy pointer", 0x41, hash, []byte{0x81, 0x00, 0x1b, 0x03}, true},
+		{"padded pointer", 0x41, hash, []byte{0x80, 0x81, 0x98, 0xbd, 0x43, 0x80, 0x1b, 0x80, 0x03}, true},
+		{"excess pointer groups", 0x41, hash, []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0, 0, 0}, false},
+		{"pointer index overflow", 0x41, hash, []byte{1, 0x84, 0x80, 0, 0}, false},
 		{"key mismatch", 0x61, other, nil, false},
 		{"testnet with mainnet prefix", 0x60, hash, nil, false},
 		{"script payment credential", 0x71, hash, nil, false},

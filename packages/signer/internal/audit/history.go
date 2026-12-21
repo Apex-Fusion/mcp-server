@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"math/big"
@@ -28,20 +29,17 @@ type history struct {
 	count          int
 }
 
-func (l *Log) parse(data []byte, now time.Time) (*history, error) {
-	h := &history{cutoff: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)}
+func parse(ctx context.Context, data []byte, day time.Time) (*history, error) {
+	h := &history{cutoff: day}
 	if data == nil {
 		h.prefix = []byte("[")
-	} else if err := h.load(data); err != nil {
+	} else if err := h.load(ctx, data); err != nil {
 		return nil, err
-	}
-	for _, e := range l.pending {
-		h.add(e.entry, e.at)
 	}
 	return h, nil
 }
 
-func (h *history) load(data []byte) error {
+func (h *history) load(ctx context.Context, data []byte) error {
 	if !utf8.Valid(data) {
 		return errMalformed
 	}
@@ -51,6 +49,9 @@ func (h *history) load(data []byte) error {
 		return errMalformed
 	}
 	for d.More() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		e, err := readEntry(d)
 		if err != nil {
 			return err

@@ -1,10 +1,7 @@
 package audit
 
 import (
-	"crypto/rand"
-	"errors"
 	"os"
-	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -37,15 +34,14 @@ func openRegular(path string, forLock bool) (*os.File, error) {
 	return os.NewFile(uintptr(h), path), nil
 }
 
-func lockFile(path string) (func(), error) {
-	f, err := openRegular(path, true)
-	if err != nil {
-		return nil, err
-	}
+func tryFileLock(f *os.File) (func(), error) {
 	h := windows.Handle(f.Fd())
 	var offset windows.Overlapped
-	if err := windows.LockFileEx(h, windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset); err != nil {
-		_ = f.Close()
+	err := windows.LockFileEx(h, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset)
+	if err == windows.ERROR_LOCK_VIOLATION {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	return func() {
@@ -54,7 +50,7 @@ func lockFile(path string) (func(), error) {
 	}, nil
 }
 
-func privateTemp(dir string) (*os.File, error) {
+func privateTemp(path string) (*os.File, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil, err
@@ -67,25 +63,18 @@ func privateTemp(dir string) (*os.File, error) {
 	}
 	attrs := windows.SecurityAttributes{SecurityDescriptor: sd}
 	attrs.Length = uint32(unsafe.Sizeof(attrs))
-	for range 8 {
-		path := filepath.Join(dir, ".signer-audit-"+rand.Text()+".tmp")
-		name, err := windows.UTF16PtrFromString(path)
-		if err != nil {
-			return nil, err
-		}
-		h, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0, &attrs, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		return os.NewFile(uintptr(h), path), nil
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
 	}
-	return nil, os.ErrExist
+	h, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0, &attrs, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(h), path), nil
 }
 
-func replaceFile(from, to string) (bool, error) {
+func replaceFile(from, to string, overwrite bool) (bool, error) {
 	oldName, err := windows.UTF16PtrFromString(from)
 	if err != nil {
 		return false, err
@@ -96,6 +85,10 @@ func replaceFile(from, to string) (bool, error) {
 	}
 	// Do not allow a copy-and-delete fallback. Both names are in the same
 	// directory, and the move itself must reach disk before success.
-	err = windows.MoveFileEx(oldName, newName, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+	flags := uint32(windows.MOVEFILE_WRITE_THROUGH)
+	if overwrite {
+		flags |= windows.MOVEFILE_REPLACE_EXISTING
+	}
+	err = windows.MoveFileEx(oldName, newName, flags)
 	return err == nil, err
 }

@@ -10,7 +10,7 @@
     "directory": "packages/signer"
   },
   "bin": { "vector-mcp-signer": "./build/index.js" },
-  "files": ["build/index.js", "build/*/vector-mcp-signer", "build/*/vector-mcp-signer.exe", "README.md"],
+  "files": ["build/index.js", "build/*/vector-mcp-signer", "build/*/vector-mcp-signer.exe", "build/THIRD-PARTY-NOTICES.txt", "README.md"],
   "publishConfig": { "access": "public" },
   "scripts": {
     "build": "node build.mjs",

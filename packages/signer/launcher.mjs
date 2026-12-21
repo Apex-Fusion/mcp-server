@@ -7,8 +7,6 @@ import { resolve } from 'node:path';
 
 const target = `${process.platform}-${process.arch}`;
 const binary = resolve(import.meta.dirname, target, process.platform === 'win32' ? 'vector-mcp-signer.exe' : 'vector-mcp-signer');
-// Continue the same UTC budget as the TypeScript signer, regardless of cwd.
-process.env.VECTOR_SIGNER_AUDIT_LOG_PATH ||= resolve(import.meta.dirname, '../../..', 'vector-signer-audit-log.json');
 const child = spawn(binary, process.argv.slice(2), { stdio: 'inherit', windowsHide: true });
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => child.kill(signal));

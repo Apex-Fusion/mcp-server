@@ -65,9 +65,7 @@ func PaymentKeyHash(address string) (string, bool) {
 func validPointer(raw []byte) bool {
 	// Slot number (32 bits), transaction index and certificate index (16 bits each).
 	for _, bits := range [...]uint{32, 16, 16} {
-		if len(raw) == 0 || raw[0] == 0x80 { // no leading zero groups
-			return false
-		}
+		// Conway accepts padding with zero groups within each width limit.
 		var n uint64
 		for groups := (bits + 6) / 7; ; groups-- {
 			if groups == 0 || len(raw) == 0 {

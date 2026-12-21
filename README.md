@@ -71,9 +71,9 @@ Self-hosting instructions are below.
 `packages/signer` is a local Go MCP server. Use `npx -y @apexfusion/vector-mcp-signer`
 or run its native executable directly. Only the launcher needs Node.js. The
 signer has **no network access by default**:
-stdio transport only, no Provider, no egress, so a key given to it never reaches a shared server
-or your model provider. One optional, read-only setting (`VECTOR_SIGNER_OGMIOS_URL`) lets it look
-up the inputs a transaction spends, so that its spend limit counts only what its own inputs fund.
+stdio only, no listener and no submission. The optional `VECTOR_SIGNER_OGMIOS_URL`
+lets it look up the inputs a transaction spends. A failed lookup now stops
+signing by default. Before upgrading, [preserve the old spend log](packages/signer/README.md#upgrade-from-30x).
 Five tools: `vector_signer_get_address`, `vector_signer_get_public_key`, `vector_signer_decode_transaction`,
 `vector_signer_sign` (also for a transaction that other keys signed first), `vector_signer_get_spend_limits`.
 
@@ -775,11 +775,13 @@ npm run test:smoke:signer
 
 Builds the local signer and checks all five tools over stdio, key generation,
 input resolution, audit failures and upgrades from the TypeScript signer.
-CI also tests the packed npm release with `npx`. The offline builder comparison
-checks the signed bytes and spend decisions with both signers.
+CI also tests the packed npm release with `npx`. It checks that the native
+Linux signer works without opening a socket. The offline comparison checks
+signed bytes separately from spend decisions at the same limits and prior spend.
 
 ```bash
 export VECTOR_SIGNER_MNEMONIC_FILE=/absolute/path/to/testnet-mnemonic.txt
+export VECTOR_SIGNER_AUDIT_LOG_PATH=/absolute/path/to/testnet-audit.json
 npm run test:integration:signer
 ```
 

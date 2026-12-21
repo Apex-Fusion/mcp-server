@@ -3,13 +3,19 @@ package policy
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -35,29 +41,134 @@ type resolvedOutput struct {
 	lovelace       uint64
 }
 
-func Resolve(ctx context.Context, endpoint string, t *tx.Transaction) Resolution {
+// Resolver queries one configured Ogmios endpoint for spent outputs.
+type Resolver struct {
+	endpoint *url.URL
+	client   http.Client
+}
+
+// NewResolver checks the configuration before the signer accepts requests.
+// A blank endpoint disables input resolution.
+func NewResolver(endpoint, extraCAFile string, useProxy bool) (*Resolver, error) {
+	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(endpoint)
+	// Reject even an empty fragment. The HTTP request would silently omit it.
+	if err != nil || strings.Contains(endpoint, "#") || !validOgmiosURL(u) {
+		return nil, errors.New("invalid VECTOR_SIGNER_OGMIOS_URL: expected an http:// or https:// URL without credentials or a fragment")
+	}
+
+	var tlsConfig *tls.Config
+	if extraCAFile != "" {
+		roots, err := loadExtraRoots(extraCAFile)
+		if err != nil {
+			return nil, err
+		}
+		tlsConfig = &tls.Config{RootCAs: roots}
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	if useProxy {
+		transport.Proxy = http.ProxyFromEnvironment
+	}
+	transport.TLSClientConfig = tlsConfig
+	return &Resolver{endpoint: u, client: http.Client{
+		Transport: transport,
+		Timeout:   10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}}, nil
+}
+
+func validOgmiosURL(u *url.URL) bool {
+	host := u.Hostname()
+	if (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+		host == "" || strings.HasSuffix(u.Host, ":") || strings.ContainsAny(host, "[]") {
+		return false
+	}
+	if strings.HasPrefix(u.Host, "[") {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() {
+			return false
+		}
+	} else if strings.ContainsAny(host, `:<>"`) {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		return err == nil && n != 0
+	}
+	return true
+}
+
+func loadExtraRoots(path string) (*x509.CertPool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("invalid NODE_EXTRA_CA_CERTS: could not read the certificate file")
+	}
+	const invalidPEM = "invalid NODE_EXTRA_CA_CERTS: expected a file of PEM certificates"
+	var loaded bool
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, errors.New("NODE_EXTRA_CA_CERTS: could not load the system certificate roots")
+	}
+	for data = bytes.TrimSpace(data); len(data) != 0; data = bytes.TrimSpace(data) {
+		// Allow comments outside the certificate blocks. Do not let
+		// pem.Decode silently skip a malformed block before a valid one.
+		if data[0] == '#' {
+			_, data, _ = bytes.Cut(data, []byte("\n"))
+			continue
+		}
+		if !bytes.HasPrefix(data, []byte("-----BEGIN CERTIFICATE-----")) {
+			return nil, errors.New(invalidPEM)
+		}
+		block, rest := pem.Decode(data)
+		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 ||
+			bytes.Contains(data[:len(data)-len(rest)], []byte("\n-----BEGIN ")) {
+			return nil, errors.New(invalidPEM)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, errors.New(invalidPEM)
+		}
+		roots.AddCert(cert)
+		loaded = true
+		data = rest
+	}
+	if !loaded {
+		return nil, errors.New(invalidPEM)
+	}
+	return roots, nil
+}
+
+// Description reports only the endpoint host. Its path and query can contain secrets.
+func (r *Resolver) Description() string {
+	if r == nil {
+		return "off (VECTOR_SIGNER_OGMIOS_URL is not set)"
+	}
+	return "on (Ogmios at " + r.endpoint.Host + ")"
+}
+
+// Resolve looks up each spending and collateral input without sending the transaction.
+func (r *Resolver) Resolve(ctx context.Context, t *tx.Transaction) Resolution {
+	if r == nil {
 		return Resolution{}
 	}
 	if len(t.Inputs) == 0 && len(t.Collateral) == 0 {
 		return Resolution{resolved: true}
 	}
-	outputs, err := queryOgmios(ctx, endpoint, t.Inputs, t.Collateral)
+	outputs, err := r.queryOgmios(ctx, t.Inputs, t.Collateral)
 	if err != nil {
 		return Resolution{why: "input resolution failed (" + err.Error() + ")"}
 	}
 	return Resolution{resolved: true, outputs: outputs}
 }
 
-var ogmiosClient = http.Client{
-	Timeout: 10 * time.Second,
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
-}
-
 // queryOgmios can see output references only, not the rest of the transaction.
-func queryOgmios(ctx context.Context, endpoint string, groups ...[]tx.Input) (map[tx.Input]resolvedOutput, error) {
+func (r *Resolver) queryOgmios(ctx context.Context, groups ...[]tx.Input) (map[tx.Input]resolvedOutput, error) {
 	type transactionID struct {
 		ID string `json:"id"`
 	}
@@ -91,13 +202,17 @@ func queryOgmios(ctx context.Context, endpoint string, groups ...[]tx.Input) (ma
 	}{"2.0", utxoMethod, params{refs}, nil})
 
 	const unreachable = "Ogmios could not be reached (network error or timeout)"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") || req.URL.Hostname() == "" || req.URL.User != nil {
-		return nil, errors.New(unreachable)
+	req := &http.Request{
+		Method: http.MethodPost,
+		URL:    r.endpoint,
+		Header: http.Header{
+			"Accept":       {"application/json"},
+			"Content-Type": {"application/json"},
+		},
+		Body:          io.NopCloser(bytes.NewReader(body)),
+		ContentLength: int64(len(body)),
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	res, err := ogmiosClient.Do(req)
+	res, err := r.client.Do(req.WithContext(ctx))
 	if err != nil {
 		return nil, errors.New(unreachable)
 	}

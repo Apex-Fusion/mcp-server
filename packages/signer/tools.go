@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -61,9 +62,17 @@ func add(server *mcp.Server, name, description, schema string, handle func(conte
 // Neither a private key nor a signing function is available to preview tools.
 type view struct {
 	address, keyHash, publicKey, source string
-	endpoint, resolution, path          string
+	path                                string
+	resolver                            *policy.Resolver
 	limits                              policy.Limits
 	log                                 *audit.Log
+}
+
+func (v *view) auditFailure(err error) string {
+	if errors.Is(err, audit.ErrUninitialized) {
+		return "No audit log at " + v.path + ". Use migrate-audit with a saved log. Use init-audit only for a new wallet with no prior spend."
+	}
+	return "Could not verify the daily budget. Check the audit log: " + v.path
 }
 
 func registerReadOnly(s *mcp.Server, v *view) {
@@ -77,7 +86,7 @@ func registerReadOnly(s *mcp.Server, v *view) {
 		})
 	add(s, "decode_transaction", "Decode a transaction (unsigned, or already carrying witnesses of other keys) and report what it would move, without signing it. Use this to show a human what is about to be signed.", txSchema, v.preview)
 	add(s, "get_spend_limits", "Report this signer's spend limits, how much of today's budget is committed, the rule that counts the outflow, and recent signing decisions.", emptySchema,
-		func(context.Context, string) string { return v.spendLimits() })
+		func(ctx context.Context, _ string) string { return v.spendLimits(ctx) })
 }
 
 func (v *view) preview(ctx context.Context, cbor string) string {
@@ -85,10 +94,10 @@ func (v *view) preview(ctx context.Context, cbor string) string {
 	if err != nil {
 		return "Could not decode the transaction: " + err.Error()
 	}
-	resolution := policy.Resolve(ctx, v.endpoint, t)
-	snapshot, err := v.log.Read()
+	resolution := v.resolver.Resolve(ctx, t)
+	snapshot, err := v.log.Read(ctx)
 	if err != nil {
-		return "Could not check spend policy: the audit log is unreadable. Check " + v.path
+		return "Could not check spend policy. " + v.auditFailure(err)
 	}
 	d := policy.Evaluate(t, v.address, v.keyHash, v.limits, snapshot.Committed, resolution)
 	var b strings.Builder
@@ -118,7 +127,29 @@ func (v *view) preview(ctx context.Context, cbor string) string {
 		}
 		fmt.Fprintf(&b, "\n     %s\n", output.Address)
 	}
-	fmt.Fprintf(&b, "\n**Net outflow: %s AP3X** (%s)\nAssets leaving: %d\n\nPolicy: would be ", policy.Amount(d.Outflow), d.Note, d.Assets)
+	if t.Donation != 0 {
+		fmt.Fprintf(&b, "Treasury donation: %s AP3X\n", coins(t.Donation))
+	}
+	if t.Deposits.Sign() != 0 {
+		fmt.Fprintf(&b, "Explicit deposits: %s AP3X\n", policy.Amount(&t.Deposits))
+	}
+	if t.UnknownDeposit {
+		b.WriteString("Certificate deposit: amount set by the ledger\n")
+	}
+	if len(t.Collateral) != 0 {
+		fmt.Fprintf(&b, "Collateral inputs: %d\n", len(t.Collateral))
+		if t.TotalCollateral != nil {
+			fmt.Fprintf(&b, "Total collateral: %s AP3X\n", coins(*t.TotalCollateral))
+		}
+		if back := t.CollateralReturn; back != nil {
+			fmt.Fprintf(&b, "Collateral return: %s AP3X to %s\n", coins(back.Lovelace), back.Address)
+		}
+	}
+	amount := "unknown"
+	if !d.Unbounded {
+		amount = policy.Amount(d.Outflow) + " AP3X"
+	}
+	fmt.Fprintf(&b, "\n**Net outflow: %s** (%s)\nAssets leaving: %d\n\nPolicy: would be ", amount, d.Note, d.Assets)
 	if d.Reason != "" {
 		b.WriteString("REFUSED - " + d.Reason)
 	} else {
@@ -129,22 +160,27 @@ func (v *view) preview(ctx context.Context, cbor string) string {
 
 func coins(n uint64) string { return policy.Amount(new(big.Int).SetUint64(n)) }
 
-func (v *view) spendLimits() string {
-	snapshot, err := v.log.Read()
+func (v *view) spendLimits(ctx context.Context) string {
+	snapshot, err := v.log.Read(ctx)
 	if err != nil {
-		return "Cannot determine the daily budget: the audit log is unreadable. Check " + v.path
+		return v.auditFailure(err)
 	}
 	remaining := new(big.Int).Sub(v.limits.Daily, snapshot.Committed)
 	if remaining.Sign() < 0 {
 		remaining.SetInt64(0)
 	}
-	rule := "every output not to this signer, plus the fee"
-	if v.endpoint != "" {
-		rule = "the value of this signer's own inputs, less the change back to it, and at least the whole fee; every output not to this signer plus the fee when the inputs cannot be resolved"
+	rule := "non-change outputs, fee, donations and deposits; refuse if the loss cannot be bounded"
+	if v.resolver != nil {
+		failure := "refuse on missing inputs or lookup failure"
+		if v.limits.AllowFallback {
+			failure = "on lookup failure use " + rule
+		}
+		rule = "own input debit with a fee floor; " + failure
 	}
+	rule += "; count the larger of normal outflow and collateral exposure"
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Signer spend limits\n\nPer transaction: %s AP3X\nDaily:           %s AP3X\nCommitted today: %s AP3X\nRemaining today: %s AP3X\n\nInput resolution: %s\nOutflow rule: %s\nAudit log: %s\n\n",
-		policy.Amount(v.limits.PerTx), policy.Amount(v.limits.Daily), policy.Amount(snapshot.Committed), policy.Amount(remaining), v.resolution, rule, v.path)
+		policy.Amount(v.limits.PerTx), policy.Amount(v.limits.Daily), policy.Amount(snapshot.Committed), policy.Amount(remaining), v.resolver.Description(), rule, v.path)
 	if len(snapshot.Recent) == 0 {
 		b.WriteString("No decisions recorded yet.")
 	} else {

@@ -11,14 +11,11 @@ provider.
 
 Use Node.js 22 or later. You do not need Go, a compiler, or a separate download.
 The npm package includes native executables for Linux, macOS, and Windows on x64
-and ARM64. The launcher uses the executable for your copy of Node.js.
+and ARM64, Linux on ARMv7, and Windows on x86. The launcher uses the executable
+for your copy of Node.js.
 
-**Upgrading from 3.0.x?** Keep your key and your existing MCP client entry. Do
-not run `keygen` again. Stop the old signer before the change. Compare the
-address, `Audit log:` path and committed amount before and after the upgrade.
-If you pin a version, change it only after the new version is on npm. Set an
-explicit audit path before changing a pin or switching to the native executable.
-Use the file that the old signer reports, not a new empty file.
+**Already have a key?** Skip `keygen`. Follow [Upgrade from 3.0.x](#upgrade-from-30x)
+before installing an update.
 
 **1. Generate your key.** Run this once, in your own terminal:
 
@@ -66,10 +63,10 @@ for example). Paste the two values from step 1 into `env`, and set a path for th
 
 Replace the audit log path with a file in a folder that already exists. Use forward slashes
 even on Windows (backslashes would need doubling in JSON); on Linux or macOS use an absolute
-path in your home folder instead. Your daily spend limit is counted from that log, and under
-`npx` the default lands inside npm's cache (`_npx/<hash>/node_modules/`), so the daily total can
-reset when the cache is cleared, and two spellings of the package spec (with and without
-`@2.0.0`, say) would get two separate logs.
+path in your home folder instead. Keep the file outside the npm installation
+and cache. With an explicit path the signer can create a new file on first
+use. If you use the default path instead, run `npx -y @apexfusion/vector-mcp-signer init-audit`
+once for a **new wallet only**. The command does not need a key.
 
 Restart the client, then ask your agent to call `vector_signer_get_address` (it should return
 the address `keygen` printed) and `vector_signer_get_spend_limits` (its `Audit log:` line shows
@@ -79,6 +76,29 @@ the path in use).
 
 `keygen` is the quickest way to a dedicated key with a small blast radius. If you would rather
 use a mnemonic you already hold, see [Configuration](#configuration).
+
+## Upgrade from 3.0.x
+
+1. Ask the old signer for `vector_signer_get_address` and
+   `vector_signer_get_spend_limits`. Note the address, `Audit log:` path and
+   `Committed today:` amount. Stop all signers that use this wallet.
+2. **Before updating npm or running the new `npx` command**, save a private
+   copy of the log outside the npm cache and `node_modules`. npm can remove
+   files from the old default location during installation.
+3. If `VECTOR_SIGNER_AUDIT_LOG_PATH` already names a stable file, keep that
+   file and setting. Otherwise, leave the setting unset and run the command
+   below to copy the saved log into your home directory. The command validates
+   the JSON, does not need a key, and never overwrites an existing log.
+
+   ```bash
+   npx -y @apexfusion/vector-mcp-signer migrate-audit /absolute/path/to/saved-log.json
+   ```
+
+4. Use the same key and log in every client. Check the address, log path and
+   committed amount again before signing. Do not run both versions at once.
+   If a log is lost, restore the complete history. Do not initialize an empty
+   log to replace it. If multiple logs contain spend for the same wallet,
+   reconcile today's entries before switching.
 
 ## Local signing and network access
 
@@ -92,10 +112,11 @@ key or the transaction. Without this setting the signer works offline.
 `npx` itself can still use the npm registry to install or update the package.
 Use a pinned, trusted version or a verified local binary for an offline setup.
 
-The signer reads the current budget under a lock before it signs. It writes a
-private temporary file and replaces the log before it releases the signature.
-Keep the log and the sibling lock file on a local filesystem. An old TypeScript
-process does not observe this lock. Never run both versions on the same log.
+Both launch methods use the same log. The signer holds a lock while it
+checks the budget, signs and records a decision. Keep the log, `.lock`
+and `.watermark` files together on a local filesystem. Include the spend
+marker with backups and migrations if present. A missing or stale log can
+stop signing. Do not delete the side files during recovery.
 
 ## Configuration
 
@@ -120,17 +141,22 @@ Optional:
 | `VECTOR_SIGNER_SPEND_LIMIT_PER_TX` | `100000000` (100 AP3X) | Refuses any transaction whose net outflow exceeds this |
 | `VECTOR_SIGNER_SPEND_LIMIT_DAILY` | `500000000` (500 AP3X) | Refuses once today's signed total would exceed this |
 | `VECTOR_SIGNER_AUDIT_LOG_PATH` | *(see note below)* | Local record of every decision |
-| `VECTOR_SIGNER_OGMIOS_URL` | *(unset)* | Ogmios HTTP JSON-RPC endpoint for input resolution. Set: the own-inputs spend rule (see below). Unset: no network call at all, and the fallback rule. A value that is not an http(s) URL stops startup. |
+| `VECTOR_SIGNER_OGMIOS_URL` | *(unset)* | HTTP(S) URL of a trusted Ogmios endpoint. Use the final URL, without credentials or redirects. |
+| `VECTOR_SIGNER_ALLOW_FALLBACK` | `false` | Allow the bounded offline rule if a configured lookup fails or an input is missing. |
+| `VECTOR_SIGNER_USE_ENV_PROXY` | `false` | Allow `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` for this lookup. Trust the proxy before enabling this option. |
+| `NODE_EXTRA_CA_CERTS` | *(unset)* | Add a PEM file of trusted CA certificates for Ogmios. Certificate and hostname checks stay on. |
 
-**`VECTOR_SIGNER_AUDIT_LOG_PATH`:** use an absolute path in an existing directory.
-With `npx` or `node .../build/index.js`, the default remains `vector-signer-audit-log.json`
-three directories above the directory that contains `index.js`. This is the repo
-root in a checkout. With a standalone executable, the default is
-`vector-signer-audit-log.json` in your home directory. The signer accepts the
-previous JSON format. It refuses to sign if it cannot read an existing log.
-Restore a damaged log from a trusted copy. Do not remove it to reset the limit.
-The log must be a regular file of at most 32 MiB. Back up large logs before
-archiving old entries. Keep every entry for the current UTC day.
+Use `true` or `false` (or `1` or `0`) for the two switches. Set limits in
+whole lovelace. Unprefixed numbers are decimal even with leading zeros.
+`0x`, `0o` and `0b` select hexadecimal, octal and binary.
+
+**`VECTOR_SIGNER_AUDIT_LOG_PATH`:** use an absolute path in an existing private
+directory. The default is `vector-signer-audit-log.json` in your home
+directory for both `npx` and the native executable. With no explicit path,
+the signer requires a migrated or initialized log before signing. It cannot
+recover old spend from a deleted npm cache. The log must be a regular file
+of at most 32 MiB. Back it up before archiving old entries. Keep every entry
+for the current UTC day.
 
 ## Tools
 
@@ -155,7 +181,7 @@ hash. Then:
 
 ```text
 net outflow = max( 0,
-                   own spent inputs + withdrawals from your key's reward account - outputs to your address,
+                   own spent inputs + own withdrawals + own explicit refunds - outputs to your address,
                    own collateral inputs - the collateral return when it goes to your address,
                    the whole fee, when your key funds any spent or collateral input )
 ```
@@ -167,11 +193,19 @@ party pays it. In a multi-party transaction, the value the other parties fund do
 Value at a script address that your signature unlocks is not an own input: the script's rules
 decide where it goes.
 
-**Fallback rule** (the previous rule): every output that does *not* return to your address, plus
-the fee. It applies when `VECTOR_SIGNER_OGMIOS_URL` is unset, when the lookup fails, when an input
-is not found unspent, and when a certificate returns a deposit to your key (the body does not
-always say how much). Change is excluded, so a 1000 AP3X wallet sending 3 AP3X is measured as
-~3.2 AP3X, not 1000.
+**Offline rule:** count each output that does not return to your address,
+the fee, treasury donations and explicit certificate and proposal deposits.
+Compare this sum with the possible collateral loss. Use the larger amount.
+When the total collateral is declared, the offline rule also counts a
+collateral return to another address as a possible loss. Without a bound on
+collateral or a required deposit, the signer refuses. Use input resolution
+to establish the debit instead.
+
+The offline rule applies when no endpoint is configured. It also bounds
+the debit when a certificate refunds your key and the refund amount is
+uncertain. A failed or incomplete lookup stops signing by default. Set
+`VECTOR_SIGNER_ALLOW_FALLBACK=true` only to permit the same bounded offline
+calculation. It never permits an unbounded loss.
 
 Under both rules an output counts as returned only when it goes to your configured address
 exactly. An output to your own wallet at a *different* derivation index counts as outflow. That
@@ -190,9 +224,6 @@ input can make the signer count less than the signature gives away. Point
 - **The audit log records intent to spend, at signing time.** The signer never submits and cannot
   observe whether a submit succeeded, so a failed submit still counts against the daily
   budget. Conservative by design.
-- **The fallback rule does not count collateral.** A transaction with a failing script lets a node
-  take the collateral inputs. The own-inputs rule counts your collateral; the fallback rule (no
-  `VECTOR_SIGNER_OGMIOS_URL`, or a failed lookup) counts only outputs and the fee, as before.
 - **An audit record is mandatory.** If the log cannot be written, the signer
   withholds the signature and reports the failure. Check the directory, free
   space, and permissions. A withheld signature can still count in this process.
@@ -252,15 +283,18 @@ npm run test:smoke:signer
 mkdir -p build
 npm pack -w @apexfusion/vector-mcp-signer --pack-destination "$PWD/build"
 node packages/signer/test/packed.mjs build/apexfusion-vector-mcp-signer-3.1.0.tgz
+go -C packages/signer test -mod=readonly -count=1 -tags signer_archive -run '^TestOfflineBinary$' .
 ```
 
-The pack step builds all six targets. The last command runs the unchanged
-`npx` commands in a clean directory against a loopback registry. The TypeScript
-signer under `test/reference` is only for offline comparisons. It is not part
-of the release.
+Pack releases on a Linux host. The pack step builds all eight targets and
+includes their third-party notices. The archive check runs the same `npx`
+commands from a clean cache against a loopback registry. The last command
+exercises the native Linux build with socket creation prohibited. The
+TypeScript signer under `test/reference` is not part of the release.
 
 ```bash
 export VECTOR_SIGNER_MNEMONIC_FILE=/absolute/path/to/testnet-mnemonic.txt
+export VECTOR_SIGNER_AUDIT_LOG_PATH=/absolute/path/to/testnet-audit.json
 export NODE_OPTIONS=--max-old-space-size=12288
 npm run test:integration:signer
 ```

@@ -63,6 +63,7 @@ jobs:
           mkdir -p build
           npm pack -w @apexfusion/vector-mcp-signer --pack-destination "$PWD/build"
           node packages/signer/test/packed.mjs build/apexfusion-vector-mcp-signer-*.tgz
+          go -C packages/signer test -mod=readonly -count=1 -tags signer_archive -run '^TestOfflineBinary$' .
 
   typecheck:
     runs-on: self-hosted

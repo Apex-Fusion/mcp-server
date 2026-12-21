@@ -2,6 +2,7 @@ package tx
 
 import (
 	"encoding/hex"
+	"math/big"
 
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
@@ -113,7 +114,7 @@ func validWitnessField(kind int, raw []byte) bool {
 	}
 	c := cursor{raw: raw}
 	set, ok := c.set()
-	if !ok {
+	if !ok || set.empty(&c) {
 		return false
 	}
 	for set.next(&c) {
@@ -147,10 +148,14 @@ func validRedeemers(raw []byte) bool {
 		major = mapMajor
 	}
 	items, ok := c.sequence(major)
-	if !ok {
+	if !ok || items.empty(&c) {
 		return false
 	}
-	seen := make(map[[2]uint64]struct{})
+	// Only the map must have unique keys. The legacy list keeps every entry.
+	var seen map[[2]uint64]struct{}
+	if modern {
+		seen = make(map[[2]uint64]struct{})
+	}
 	for items.next(&c) {
 		var fields [4][]byte // [tag, index, data, ex-units]
 		if modern {
@@ -165,7 +170,7 @@ func validRedeemers(raw []byte) bool {
 		tag, tagOK := unsigned(fields[0])
 		index, indexOK := unsigned(fields[1])
 		if !tagOK || tag > uint64(common.RedeemerTagProposing) || !indexOK ||
-			!addUnique(seen, [2]uint64{tag, index}) || !validDatum(fields[2]) {
+			modern && !addUnique(seen, [2]uint64{tag, index}) || !validDatum(fields[2]) {
 			return false
 		}
 		var units [2][]byte
@@ -224,53 +229,65 @@ func validAuxiliaryData(raw []byte) bool {
 	return true
 }
 
-func readCertificates(raw []byte) ([]string, bool) {
+func (t *Transaction) readCertificates(raw []byte) bool {
 	c := cursor{raw: raw}
 	set, ok := c.set()
-	if !ok {
-		return nil, false
+	if !ok || set.empty(&c) {
+		return false
 	}
-	var refunds []string
+	var coin big.Int
 	for set.next(&c) {
 		item := c.item()
 		var fields [10][]byte
 		n, ok := tuple(item, fields[:])
 		if !ok || n < 2 {
-			return nil, false
+			return false
 		}
-		kind, ok := unsigned(fields[0])
-		if !ok || kind > uint64(common.CertificateTypeUpdateDrep) {
-			return nil, false
+		id, ok := unsigned(fields[0])
+		if !ok || id > uint64(common.CertificateTypeUpdateDrep) {
+			return false
 		}
-		switch common.CertificateType(kind) {
+		kind := common.CertificateType(id)
+		switch kind {
+		case common.CertificateTypeGenesisKeyDelegation, common.CertificateTypeMoveInstantaneousRewards:
+			return false // Removed in Conway.
 		case common.CertificateTypeStakeDeregistration, common.CertificateTypeDeregistration, common.CertificateTypeDeregistrationDrep:
-			if kind == uint64(common.CertificateTypeStakeDeregistration) {
+			refund := Refund{Implicit: kind == common.CertificateTypeStakeDeregistration}
+			if refund.Implicit {
 				if n != 2 {
-					return nil, false
+					return false
 				}
 			} else {
 				if n != 3 {
-					return nil, false
+					return false
 				}
-				if _, ok := unsigned(fields[2]); !ok {
-					return nil, false
+				if refund.Lovelace, ok = unsigned(fields[2]); !ok {
+					return false
 				}
 			}
 			credKind, hash, ok := credential(fields[1])
 			if !ok {
-				return nil, false
+				return false
 			}
 			if credKind == common.CredentialTypeAddrKeyHash {
-				refunds = append(refunds, hex.EncodeToString(hash))
+				refund.KeyHash = hex.EncodeToString(hash)
+				t.Refunds = append(t.Refunds, refund)
 			}
 		default:
+			deposit, ok := certificateDeposit(kind, fields[:n])
 			var cert common.CertificateWrapper
-			if !validCertificateFields(common.CertificateType(kind), fields[:n]) || cert.UnmarshalCBOR(item) != nil {
-				return nil, false
+			if !ok || cert.UnmarshalCBOR(item) != nil {
+				return false
+			}
+			if deposit != 0 {
+				t.Deposits.Add(&t.Deposits, coin.SetUint64(deposit))
+			}
+			if kind == common.CertificateTypeStakeRegistration || kind == common.CertificateTypePoolRegistration {
+				t.UnknownDeposit = true
 			}
 		}
 	}
-	return refunds, c.pos == len(raw)
+	return c.pos == len(raw)
 }
 
 func credential(raw []byte) (uint64, []byte, bool) {
@@ -283,7 +300,9 @@ func credential(raw []byte) (uint64, []byte, bool) {
 	return kind, hash, kindOK && kind <= common.CredentialTypeScriptHash && hashOK
 }
 
-func validCertificateFields(kind common.CertificateType, fields [][]byte) bool {
+// certificateDeposit checks wire types that the ledger decoder can coerce.
+// It returns only an explicit deposit, not the amount of a refund or pledge.
+func certificateDeposit(kind common.CertificateType, fields [][]byte) (uint64, bool) {
 	anchor, amount := -1, -1
 	switch kind {
 	case common.CertificateTypeRegistration, common.CertificateTypePoolRetirement:
@@ -297,33 +316,40 @@ func validCertificateFields(kind common.CertificateType, fields [][]byte) bool {
 	case common.CertificateTypeRegistrationDrep:
 		anchor, amount = 3, 2
 	case common.CertificateTypePoolRegistration:
-		// Pool relays and metadata have nested nullable fields. The ledger
-		// decoder checks their shapes. Enforce plain unsigned pledge and cost.
-		if len(fields) != 10 {
-			return false
+		// The ledger decoder permits null slices. The owner set and relay list
+		// must be present, but the relay fields and metadata can be optional.
+		if len(fields) != 10 || !validKeyHashSet(fields[7], true) || fields[8][0]>>5 != arrayMajor {
+			return 0, false
 		}
 		_, pledgeOK := unsigned(fields[3])
 		_, costOK := unsigned(fields[4])
-		return pledgeOK && costOK
+		return 0, pledgeOK && costOK && (isNull(fields[9]) || nullFree(fields[9]))
 	}
-	if amount >= 0 {
-		if len(fields) <= amount {
-			return false
-		}
-		if _, ok := unsigned(fields[amount]); !ok {
-			return false
-		}
+	if amount >= len(fields) {
+		return 0, false
 	}
+	var deposit uint64
 	for i, field := range fields[1:] {
-		if i+1 == anchor {
-			if !isNull(field) && !validAnchor(field) {
-				return false
+		switch i + 1 {
+		case amount:
+			value, ok := unsigned(field)
+			if !ok {
+				return 0, false
 			}
-		} else if !nullFree(field) {
-			return false
+			if kind != common.CertificateTypePoolRetirement {
+				deposit = value
+			}
+		case anchor:
+			if !isNull(field) && !validAnchor(field) {
+				return 0, false
+			}
+		default:
+			if !nullFree(field) {
+				return 0, false
+			}
 		}
 	}
-	return true
+	return deposit, true
 }
 
 func nullFree(raw []byte) bool {
@@ -390,18 +416,20 @@ func validVotes(raw []byte) bool {
 	return c.pos == len(raw) && votes.UnmarshalCBOR(raw) == nil
 }
 
-func validProposals(raw []byte) bool {
+func (t *Transaction) readProposals(raw []byte) bool {
 	c := cursor{raw: raw}
 	set, ok := c.set()
-	if !ok {
+	if !ok || set.empty(&c) {
 		return false
 	}
+	var coin big.Int
 	for set.next(&c) {
 		var fields [4][]byte
 		if n, ok := tuple(c.item(), fields[:]); !ok || n != 4 {
 			return false
 		}
-		if _, ok := unsigned(fields[0]); !ok {
+		deposit, ok := unsigned(fields[0])
+		if !ok {
 			return false
 		}
 		if account, ok := bytesOf(fields[1], 29); !ok || !isRewardAccount(account) {
@@ -409,6 +437,9 @@ func validProposals(raw []byte) bool {
 		}
 		if !validAnchor(fields[3]) || !validGovernanceAction(fields[2]) {
 			return false
+		}
+		if deposit != 0 {
+			t.Deposits.Add(&t.Deposits, coin.SetUint64(deposit))
 		}
 	}
 	return c.pos == len(raw)

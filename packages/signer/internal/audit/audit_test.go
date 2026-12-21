@@ -34,14 +34,25 @@ func TestLegacyHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := openTestLog(path)
-	s, err := l.Read()
+	s, err := l.Read(t.Context())
 	if err != nil || s.Committed.String() != "18446744073709551623" {
 		t.Fatalf("wrong total from legacy log: %v, %v", s.Committed, err)
 	}
-	if _, err := os.Stat(path + ".lock"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Read must not create a lock: %v", err)
+	for _, suffix := range []string{".lock", watermarkSuffix} {
+		if _, err := os.Stat(path + suffix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Read created an audit sidecar: %v", err)
+		}
 	}
-	err = l.Record(func(committed *big.Int) (Entry, error) {
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Read(t.Context()); !errors.Is(err, errHistoryLost) {
+		t.Fatalf("Read forgot previously observed legacy spend: %v", err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = l.Record(t.Context(), func(committed *big.Int) (Entry, error) {
 		if committed.String() != "18446744073709551623" {
 			t.Fatalf("Record saw total %s", committed)
 		}
@@ -50,7 +61,7 @@ func TestLegacyHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err = openTestLog(path).Read()
+	s, err = openTestLog(path).Read(t.Context())
 	if err != nil || s.Committed.String() != "18446744073709551631" {
 		t.Fatalf("wrong total after Record: %v, %v", s.Committed, err)
 	}
@@ -89,7 +100,7 @@ func TestConcurrentRecordsUseOneDailyTotal(t *testing.T) {
 		l := openTestLog(path)
 		go func() {
 			<-start
-			finished <- l.Record(func(committed *big.Int) (Entry, error) {
+			finished <- l.Record(t.Context(), func(committed *big.Int) (Entry, error) {
 				e := Entry{Decision: "refused", Reason: "daily limit", TxHash: strconv.Itoa(i), NetOutflowLovelace: "10"}
 				if committed.Sign() == 0 {
 					e.Decision, e.Reason = "signed", ""
@@ -139,11 +150,11 @@ func TestCorruptHistoryIsNotReset(t *testing.T) {
 				t.Fatal(err)
 			}
 			l := openTestLog(path)
-			if _, err := l.Read(); err == nil {
+			if _, err := l.Read(t.Context()); err == nil {
 				t.Error("Read accepted corrupt history")
 			}
 			called := false
-			err := l.Record(func(*big.Int) (Entry, error) {
+			err := l.Record(t.Context(), func(*big.Int) (Entry, error) {
 				called = true
 				return Entry{Decision: "signed", TxHash: "two", NetOutflowLovelace: "10"}, nil
 			})
@@ -163,7 +174,7 @@ func TestMissingParentKeepsDecisionsUntilNextWrite(t *testing.T) {
 	path := filepath.Join(dir, "audit.json")
 	l := openTestLog(path)
 	attempt := func(want string, e Entry) error {
-		return l.Record(func(committed *big.Int) (Entry, error) {
+		return l.Record(t.Context(), func(committed *big.Int) (Entry, error) {
 			if committed.String() != want {
 				t.Fatalf("decision saw total %s, want %s", committed, want)
 			}
@@ -176,7 +187,7 @@ func TestMissingParentKeepsDecisionsUntilNextWrite(t *testing.T) {
 	if err := attempt("10", Entry{Decision: "refused", TxHash: "blocked", NetOutflowLovelace: "99", Reason: "over limit"}); err == nil {
 		t.Fatal("Record succeeded despite missing parent")
 	}
-	s, err := l.Read()
+	s, err := l.Read(t.Context())
 	if err != nil || s.Committed.String() != "10" || len(s.Recent) != 2 || s.Recent[0].Reason != "over limit" {
 		t.Fatalf("wrong pending state: %+v, %v", s, err)
 	}
@@ -189,7 +200,7 @@ func TestMissingParentKeepsDecisionsUntilNextWrite(t *testing.T) {
 	if err := attempt("10", Entry{Decision: "signed", TxHash: "written", NetOutflowLovelace: "4"}); err != nil {
 		t.Fatal(err)
 	}
-	s, err = openTestLog(path).Read()
+	s, err = openTestLog(path).Read(t.Context())
 	if err != nil || s.Committed.String() != "14" || len(s.Recent) != 3 || s.Recent[1].Reason != "over limit" {
 		t.Fatalf("wrong recovered state: %+v, %v", s, err)
 	}

@@ -154,6 +154,10 @@ type sequence struct {
 	indefinite bool
 }
 
+func (s sequence) empty(c *cursor) bool {
+	return s.left == 0 && (!s.indefinite || c.peek() == 0xff)
+}
+
 func (c *cursor) sequence(major byte) (sequence, bool) {
 	h, ok := c.head()
 	if !ok || h.major != major {

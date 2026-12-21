@@ -45,10 +45,9 @@ before(async () => {
   writeFileSync(mnemonicFile, TEST_MNEMONIC, { mode: 0o600 });
 
   const transport = new StdioClientTransport({
-    command: 'node',
+    command: process.execPath,
     args: ['packages/signer/build/index.js'],
     env: {
-      ...process.env,
       VECTOR_SIGNER_MNEMONIC_FILE: mnemonicFile,
       VECTOR_SIGNER_AUDIT_LOG_PATH: join(dir, 'audit.json'),
       VECTOR_SIGNER_SPEND_LIMIT_PER_TX: '100000000',
@@ -168,6 +167,7 @@ async function spawnSigner(
     daily?: string;
     /** VECTOR_SIGNER_OGMIOS_URL; resolution is off when absent, whatever the outer environment says. */
     ogmiosUrl?: string;
+    allowFallback?: boolean;
   } = {}
 ): Promise<EdgeServer> {
   const dir = mkdtempSync(join(tmpdir(), 'signer-smoke-edge-'));
@@ -176,15 +176,15 @@ async function spawnSigner(
   const auditLogPath = opts.auditLogPath ? opts.auditLogPath(dir) : join(dir, 'audit.json');
 
   const transport = new StdioClientTransport({
-    command: 'node',
+    command: process.execPath,
     args: ['packages/signer/build/index.js'],
     env: {
-      ...process.env,
       VECTOR_SIGNER_MNEMONIC_FILE: mnemonicFile,
       VECTOR_SIGNER_AUDIT_LOG_PATH: auditLogPath,
       VECTOR_SIGNER_SPEND_LIMIT_PER_TX: opts.perTx ?? '100000000',
       VECTOR_SIGNER_SPEND_LIMIT_DAILY: opts.daily ?? '500000000',
       VECTOR_SIGNER_OGMIOS_URL: opts.ogmiosUrl ?? '',
+      VECTOR_SIGNER_ALLOW_FALLBACK: String(opts.allowFallback ?? false),
     },
     // Piped (not the brief's default 'inherit') specifically so the startup
     // banner can be captured and inspected for leaked key material below.
@@ -362,8 +362,7 @@ describe('stdout carries ONLY the MCP protocol — direct assertion, not an inci
     const mnemonicFile = join(dir, 'mnemonic.txt');
     writeFileSync(mnemonicFile, TEST_MNEMONIC, { mode: 0o600 });
 
-    const transport = new RawCapturingStdioTransport('node', ['packages/signer/build/index.js'], {
-      ...process.env,
+    const transport = new RawCapturingStdioTransport(process.execPath, ['packages/signer/build/index.js'], {
       VECTOR_SIGNER_MNEMONIC_FILE: mnemonicFile,
       VECTOR_SIGNER_AUDIT_LOG_PATH: join(dir, 'audit.json'),
       VECTOR_SIGNER_SPEND_LIMIT_PER_TX: '100000000',
@@ -422,7 +421,7 @@ describe('loadConfig() — no key material configured', () => {
     delete strippedEnv.VECTOR_SIGNER_PRIVATE_KEY;
     delete strippedEnv.VECTOR_SIGNER_ADDRESS;
 
-    const child: ChildProcess = spawn('node', ['packages/signer/build/index.js'], {
+    const child: ChildProcess = spawn(process.execPath, ['packages/signer/build/index.js'], {
       env: strippedEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -737,7 +736,7 @@ describe('a lower-stakes decision: an audit append failure on the REFUSED path',
 
 // --- Input resolution (VECTOR_SIGNER_OGMIOS_URL) through the built server --------------------------------------
 //
-// The built signer, its real fetch and a local Ogmios stand-in on 127.0.0.1: the stand-in answers
+// The built signer, its HTTP client and a local Ogmios stand-in on 127.0.0.1: the stand-in answers
 // queryLedgerState/utxo from a fixed table, and records every request so the test can check that only output
 // references left the signer.
 describe('input resolution against a local Ogmios stand-in', () => {
@@ -828,7 +827,34 @@ describe('input resolution against a local Ogmios stand-in', () => {
     }
   });
 
-  test('an endpoint that cannot be reached gives the fallback rule, and the result says so', async () => {
+  test('only bounded losses at or below the cap can produce a signature offline', async () => {
+    const server = await spawnSigner({ perTx: '5000000' });
+    try {
+      const body = CML.Transaction.from_cbor_hex(txOf([OWN_IN], [[TEST_IDENTITY.address, 5_000_000n]])).body();
+      const collateral = CML.TransactionInputList.new();
+      collateral.add(CML.TransactionInput.new(CML.TransactionHash.from_hex(BIG_OWN_IN.id), 2n));
+      body.set_collateral_inputs(collateral);
+      body.set_collateral_return(CML.TransactionOutput.new(CML.Address.from_bech32(TEST_IDENTITY.address), CML.Value.from_coin(495_000_000n)));
+      const encoded = () => CML.Transaction.new(body, CML.TransactionWitnessSet.new(), true).to_cbor_hex();
+      const unbounded = { txCbor: encoded() };
+      assert.match(await callToolText(server.client, 'vector_signer_decode_transaction', unbounded), /Net outflow: unknown/);
+      assert.match(await callToolText(server.client, 'vector_signer_sign', unbounded), /^REFUSED\. Collateral exposure/);
+
+      body.set_total_collateral(5_000_000n);
+      body.set_donation(4_800_001n);
+      const over = { txCbor: encoded() };
+      assert.match(await callToolText(server.client, 'vector_signer_decode_transaction', over), /Treasury donation: 4\.800001 AP3X/);
+      assert.match(await callToolText(server.client, 'vector_signer_sign', over), /^REFUSED\. Net outflow 5\.000001 AP3X/);
+      body.set_donation(4_800_000n);
+      const exact = { txCbor: encoded() };
+      assert.match(await callToolText(server.client, 'vector_signer_sign', exact), /^# Signed/);
+      assert.match(await callToolText(server.client, 'vector_signer_get_spend_limits'), /Committed today:\s+5\.000000 AP3X/);
+    } finally {
+      await stopSigner(server);
+    }
+  });
+
+  test('a failed lookup refuses even a small payment unless the user opts in to bounded fallback', async () => {
     // A port that was just free: nothing listens there.
     const probe = createServer();
     probe.listen(0, '127.0.0.1');
@@ -837,8 +863,23 @@ describe('input resolution against a local Ogmios stand-in', () => {
     probe.close();
     await once(probe, 'close');
 
-    const server = await spawnSigner({ ogmiosUrl: deadUrl });
+    const payment = txOf([OWN_IN], [[TEST_IDENTITY.address, 9_800_000n]]);
+    const strict = await spawnSigner({ ogmiosUrl: deadUrl });
     try {
+      const preview = await callToolText(strict.client, 'vector_signer_decode_transaction', { txCbor: payment });
+      assert.match(preview, /would be REFUSED - Input resolution is required/);
+      const refused = await callToolText(strict.client, 'vector_signer_sign', { txCbor: payment });
+      assert.match(refused, /^REFUSED\. Input resolution is required/);
+      assert.ok(!refused.includes('```') && !refused.includes(deadUrl));
+      assert.match(await callToolText(strict.client, 'vector_signer_get_spend_limits'), /Committed today:\s+0\.000000/);
+    } finally {
+      await stopSigner(strict);
+    }
+    const server = await spawnSigner({ ogmiosUrl: deadUrl, allowFallback: true });
+    try {
+      const permitted = await callToolText(server.client, 'vector_signer_sign', { txCbor: payment });
+      assert.match(permitted, /^# Signed/);
+      assert.match(permitted, /fallback rule/);
       const result = await callToolText(server.client, 'vector_signer_sign', { txCbor: multiParty() });
       assert.match(result, /^REFUSED\. Net outflow 500\.000000 AP3X/);
       assert.match(result, /\(fallback rule\), because input resolution failed \(Ogmios could not be reached \(network error or timeout\)\)/);

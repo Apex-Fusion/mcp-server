@@ -8,14 +8,14 @@ import (
 	"github.com/btcsuite/btcd/btcutil/bech32"
 )
 
-func readInputs(raw []byte, retain bool) ([]Input, bool) {
+func readInputs(raw []byte, retain, allowEmpty bool) ([]Input, bool) {
 	type inputRef struct {
 		hash  [32]byte
 		index uint64
 	}
 	c := cursor{raw: raw}
 	set, ok := c.set()
-	if !ok {
+	if !ok || !allowEmpty && set.empty(&c) {
 		return nil, false
 	}
 	var out []Input
@@ -30,7 +30,7 @@ func readInputs(raw []byte, retain bool) ([]Input, bool) {
 			return nil, false
 		}
 		index, ok := c.unsigned()
-		if !ok || pair.next(&c) || !addUnique(seen, inputRef{[32]byte(hash), index}) {
+		if !ok || index > math.MaxUint16 || pair.next(&c) || !addUnique(seen, inputRef{[32]byte(hash), index}) {
 			return nil, false
 		}
 		if retain {
@@ -215,10 +215,10 @@ func isRewardAccount(account []byte) bool {
 		(account[0]>>4 == common.AddressTypeNoneKey || account[0]>>4 == common.AddressTypeNoneScript)
 }
 
-func validRequiredSigners(raw []byte) bool {
+func validKeyHashSet(raw []byte, allowEmpty bool) bool {
 	c := cursor{raw: raw}
 	set, ok := c.set()
-	if !ok {
+	if !ok || !allowEmpty && set.empty(&c) {
 		return false
 	}
 	seen := make(map[[28]byte]struct{})

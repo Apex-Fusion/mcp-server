@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"golang.org/x/crypto/blake2b"
@@ -36,14 +37,24 @@ type Withdrawal struct {
 	Lovelace uint64
 }
 
+type Refund struct {
+	KeyHash  string
+	Lovelace uint64
+	Implicit bool // Legacy stake deregistration omits the refund amount.
+}
+
 type Transaction struct {
 	Hash               [32]byte
 	Fee                uint64
 	Inputs, Collateral []Input
 	Outputs            []Output
 	CollateralReturn   *Output
+	TotalCollateral    *uint64 // Nil if the body omits the field.
+	Donation           uint64
+	Deposits           big.Int // Explicit certificate and proposal deposits.
+	UnknownDeposit     bool    // A legacy stake or pool registration may charge an implicit deposit.
 	Withdrawals        []Withdrawal
-	RefundKeys         []string
+	Refunds            []Refund
 	WitnessKeys        []string
 	Minted             int
 
@@ -130,11 +141,11 @@ func decode(cborHex string) (*Transaction, error) {
 
 func (t *Transaction) readBody(raw []byte) error {
 	var fields [23]span
-	if _, ok := readRecord(raw, fields[:]); !ok || fields[6].end != 0 {
+	if _, ok := readRecord(raw, fields[:]); !ok || fields[6].end != 0 || fields[10].end != 0 || fields[12].end != 0 {
 		return errBody
 	}
 	var ok bool
-	if t.Inputs, ok = readInputs(fields[0].of(raw), true); !ok {
+	if t.Inputs, ok = readInputs(fields[0].of(raw), true, true); !ok {
 		return errors.New("invalid transaction inputs")
 	}
 	if t.Outputs, ok = readOutputs(fields[1].of(raw)); !ok {
@@ -143,7 +154,7 @@ func (t *Transaction) readBody(raw []byte) error {
 	if t.Fee, ok = unsigned(fields[2].of(raw)); !ok {
 		return errors.New("invalid transaction fee")
 	}
-	for _, key := range [...]int{3, 8, 15, 17, 21, 22} {
+	for _, key := range [...]int{3, 8, 15, 21} {
 		if fields[key].end != 0 {
 			n, ok := unsigned(fields[key].of(raw))
 			if !ok || key == 15 && n > 1 {
@@ -158,27 +169,25 @@ func (t *Transaction) readBody(raw []byte) error {
 			}
 		}
 	}
-	if fields[4].end != 0 {
-		if t.RefundKeys, ok = readCertificates(fields[4].of(raw)); !ok {
-			return errors.New("invalid transaction certificates")
-		}
+	if fields[4].end != 0 && !t.readCertificates(fields[4].of(raw)) {
+		return errors.New("invalid transaction certificates")
 	}
 	if fields[5].end != 0 {
-		if t.Withdrawals, ok = readWithdrawals(fields[5].of(raw), true); !ok {
+		if t.Withdrawals, ok = readWithdrawals(fields[5].of(raw), true); !ok || len(t.Withdrawals) == 0 {
 			return errors.New("invalid transaction withdrawals")
 		}
 	}
 	if fields[9].end != 0 {
-		if t.Minted, ok = readAssets(fields[9].of(raw), true); !ok {
+		if t.Minted, ok = readAssets(fields[9].of(raw), true); !ok || t.Minted == 0 {
 			return errors.New("invalid transaction mint")
 		}
 	}
 	if fields[13].end != 0 {
-		if t.Collateral, ok = readInputs(fields[13].of(raw), true); !ok {
+		if t.Collateral, ok = readInputs(fields[13].of(raw), true, false); !ok {
 			return errors.New("invalid transaction collateral inputs")
 		}
 	}
-	if fields[14].end != 0 && !validRequiredSigners(fields[14].of(raw)) {
+	if fields[14].end != 0 && !validKeyHashSet(fields[14].of(raw), false) {
 		return errBody
 	}
 	if fields[16].end != 0 {
@@ -188,14 +197,26 @@ func (t *Transaction) readBody(raw []byte) error {
 		}
 		t.CollateralReturn = &o
 	}
+	if fields[17].end != 0 {
+		total, ok := unsigned(fields[17].of(raw))
+		if !ok {
+			return errBody
+		}
+		t.TotalCollateral = &total
+	}
 	if fields[18].end != 0 {
-		if _, ok := readInputs(fields[18].of(raw), false); !ok {
+		if _, ok := readInputs(fields[18].of(raw), false, false); !ok {
 			return errBody
 		}
 	}
 	if fields[19].end != 0 && !validVotes(fields[19].of(raw)) ||
-		fields[20].end != 0 && !validProposals(fields[20].of(raw)) {
+		fields[20].end != 0 && !t.readProposals(fields[20].of(raw)) {
 		return errors.New("invalid transaction governance procedures")
+	}
+	if fields[22].end != 0 {
+		if t.Donation, ok = unsigned(fields[22].of(raw)); !ok || t.Donation == 0 {
+			return errBody
+		}
 	}
 	return nil
 }
@@ -210,7 +231,7 @@ func (t *Transaction) readWitnesses(raw []byte) bool {
 	if fields[0].end != 0 {
 		c := cursor{raw: fields[0].of(raw)}
 		set, ok := c.set()
-		if !ok {
+		if !ok || set.empty(&c) {
 			return false
 		}
 		for set.next(&c) {

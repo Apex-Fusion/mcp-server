@@ -29,19 +29,12 @@ func openRegular(path string, forLock bool) (*os.File, error) {
 	return f, nil
 }
 
-func lockFile(path string) (func(), error) {
-	f, err := openRegular(path, true)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX)
-		if err != unix.EINTR {
-			break
-		}
+func tryFileLock(f *os.File) (func(), error) {
+	err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if err == unix.EWOULDBLOCK || err == unix.EINTR {
+		return nil, nil
 	}
 	if err != nil {
-		_ = f.Close()
 		return nil, err
 	}
 	// Closing the descriptor releases the lock. Keep the sidecar in place
@@ -49,18 +42,28 @@ func lockFile(path string) (func(), error) {
 	return func() { _ = f.Close() }, nil
 }
 
-func privateTemp(dir string) (*os.File, error) {
-	return os.CreateTemp(dir, ".signer-audit-*.tmp")
+func privateTemp(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 }
 
-func replaceFile(from, to string) (bool, error) {
+func replaceFile(from, to string, overwrite bool) (bool, error) {
 	dir, err := os.Open(filepath.Dir(to))
 	if err != nil {
 		return false, err
 	}
 	defer dir.Close()
-	if err := os.Rename(from, to); err != nil {
-		return false, err
+	if overwrite {
+		if err := os.Rename(from, to); err != nil {
+			return false, err
+		}
+	} else {
+		// Initialize must not clobber a file made outside our lock.
+		if err := os.Link(from, to); err != nil {
+			return false, err
+		}
+		if err := os.Remove(from); err != nil {
+			return true, err
+		}
 	}
 	return true, dir.Sync()
 }

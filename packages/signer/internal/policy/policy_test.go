@@ -48,7 +48,7 @@ func TestEvaluateResolvedSpend(t *testing.T) {
 					{KeyHash: key, Lovelace: test.withdrawal},
 					{Lovelace: 90}, // Script reward account.
 				},
-				RefundKeys: []string{test.refund},
+				Refunds: []tx.Refund{{KeyHash: test.refund, Implicit: true}},
 			}
 			outputs := map[tx.Input]resolvedOutput{spent: {key, 20}, script: {"", 80}}
 			if !test.missing {

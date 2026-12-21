@@ -23,11 +23,11 @@ func registerSign(s *mcp.Server, v *view, id *wallet.Identity) {
 			if err != nil {
 				return "REFUSED. " + err.Error()
 			}
-			resolution := policy.Resolve(ctx, v.endpoint, t)
+			resolution := v.resolver.Resolve(ctx, t)
 			var decision policy.Decision
 			var signed string
 			hash := hex.EncodeToString(t.Hash[:])
-			err = v.log.Record(func(committed *big.Int) (audit.Entry, error) {
+			err = v.log.Record(ctx, func(committed *big.Int) (audit.Entry, error) {
 				if err := ctx.Err(); err != nil {
 					return audit.Entry{}, err
 				}
@@ -54,6 +54,8 @@ func registerSign(s *mcp.Server, v *view, id *wallet.Identity) {
 				// Do not return a signature on any audit error, including a
 				// failed sync after an apparently successful file rename.
 				switch {
+				case ctx.Err() != nil:
+					return "REFUSED. Signing request cancelled."
 				case decision.Reason != "":
 					return "REFUSED. " + decision.Reason + "\n\nNote: this refusal could NOT be recorded in the local audit log. Nothing was signed. Check " + v.path
 				case signed != "":
@@ -61,7 +63,7 @@ func registerSign(s *mcp.Server, v *view, id *wallet.Identity) {
 				case decision.Outflow != nil:
 					return "REFUSED. Signing failed."
 				default:
-					return "REFUSED. Could not check the daily budget. Check the audit log: " + v.path
+					return "REFUSED. " + v.auditFailure(err)
 				}
 			}
 			if decision.Reason != "" {
