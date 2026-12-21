@@ -19,6 +19,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/signer/go.mod
+          cache-dependency-path: packages/signer/go.sum
 
       - uses: actions/setup-node@v4
         with:
@@ -28,8 +32,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build
-        run: npm run build
+      - name: Test the local signer
+        run: go -C packages/signer test -mod=readonly ./...
+
+      - name: Build the TypeScript builder
+        run: npm run build -w @apexfusion/vector-mcp-builder
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
@@ -50,6 +57,12 @@ jobs:
         run: npm run test:smoke:signer
         env:
           NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Check the release archive through npx
+        run: |
+          mkdir -p build
+          npm pack -w @apexfusion/vector-mcp-signer --pack-destination "$PWD/build"
+          node packages/signer/test/packed.mjs build/apexfusion-vector-mcp-signer-*.tgz
 
   typecheck:
     runs-on: self-hosted
@@ -85,7 +98,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: hosted/go.mod
-          cache-dependency-path: hosted/go.sum
+          cache-dependency-path: |
+            hosted/go.sum
+            packages/signer/go.sum
 
       - uses: actions/setup-node@v4
         with:
@@ -103,7 +118,7 @@ jobs:
           bash -n hosted/deploy/ssh-release.sh
           python3 -B -m unittest discover -s hosted/deploy -p 'test_*.py'
 
-      - name: Build the TypeScript reference
+      - name: Build the TypeScript reference and the Go signer
         run: |
           npm ci
           npm run build

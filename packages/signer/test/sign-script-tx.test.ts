@@ -17,8 +17,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as CML from '@anastasia-labs/cardano-multiplatform-lib-nodejs';
-import { signTransaction } from '../src/sign.ts';
-import { MnemonicKeySource } from '../src/keysource.ts';
+import { signTransaction } from './reference/sign.ts';
+import { MnemonicKeySource } from './reference/keysource.ts';
 
 // Public BIP39 test vector: 23x "abandon" + the checksum word "art" (the
 // 24-word encoding of all-zero, 256-bit entropy - verified directly against

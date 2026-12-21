@@ -332,6 +332,12 @@
 
 ### Changed
 
+- The local signer, version 3.1.0, runs in Go. The npm package includes native
+  executables for Linux, macOS and Windows on x64 and ARM64. The `npx` commands,
+  `build/index.js`, five tools and existing audit format stay the same.
+  The signer now rejects a raw key that does not match the address. It does
+  not reset a damaged audit log. Stop the old signer before an upgrade.
+  Keep the same audit path to preserve the daily limit.
 - **`vector_delegation_request_cosign` takes a Delegate transaction that the delegator side signed (route contract, version 2).** The
   request now carries the signatures of the delegator side: for each required signer of the body except the delegate key, and for the
   principal key of the datum, exactly one vkey witness that verifies over the body hash. An agent can refuse a request without them with

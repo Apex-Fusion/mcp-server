@@ -8,10 +8,10 @@ import { UPLC } from '../../packages/builder/test/fixtures/uplc-node.fixture.ts'
 import { deriveActivityTokenName, deriveCritiqueTokenName, deriveEndorsementTokenName, deriveProposalTokenName } from '../../packages/builder/src/vector/gov-codec.ts';
 import { identifierFromSeed } from '../../packages/builder/src/vector/identity-chain.ts';
 import { TOKEN_PREFIX } from '../../packages/builder/src/vector/jury-codec.ts';
-import { loadConfig } from '../../packages/signer/src/config.ts';
-import { decodeTransaction, type DecodedTx } from '../../packages/signer/src/decode.ts';
-import { evaluate, type InputResolution, type PolicyDecision as SignerDecision, type ResolvedOutput, type SpendLimits } from '../../packages/signer/src/policy.ts';
-import { signTransaction } from '../../packages/signer/src/sign.ts';
+import { loadConfig } from '../../packages/signer/test/reference/config.ts';
+import { decodeTransaction, type DecodedTx } from '../../packages/signer/test/reference/decode.ts';
+import { evaluate, type InputResolution, type PolicyDecision as SignerDecision, type ResolvedOutput, type SpendLimits } from '../../packages/signer/test/reference/policy.ts';
+import { signTransaction } from '../../packages/signer/test/reference/sign.ts';
 
 const pp = fixtureProtocolParameters();
 const costModels = createCostModels(pp.costModels);

@@ -1,6 +1,6 @@
 {
   "name": "@apexfusion/vector-mcp-signer",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "type": "module",
   "description": "Local signing companion for the Vector MCP server. Holds the key; no network access unless VECTOR_SIGNER_OGMIOS_URL turns on one read-only input lookup.",
   "license": "Apache-2.0",
@@ -10,21 +10,20 @@
     "directory": "packages/signer"
   },
   "bin": { "vector-mcp-signer": "./build/index.js" },
-  "files": ["build", "README.md"],
+  "files": ["build/index.js", "build/*/vector-mcp-signer", "build/*/vector-mcp-signer.exe", "README.md"],
   "publishConfig": { "access": "public" },
   "scripts": {
-    "build": "tsup && chmod +x build/index.js",
-    "prepack": "npm run build",
+    "build": "node build.mjs",
+    "prepack": "node build.mjs --all",
     "start": "node build/index.js"
   },
-  "dependencies": {
+  "devDependencies": {
     "@anastasia-labs/cardano-multiplatform-lib-nodejs": "6.0.2-3",
+    "@apexfusion/vector-mcp-shared": "*",
     "@lucid-evolution/wallet": "^0.1.72",
     "@modelcontextprotocol/sdk": "^1.30.0",
+    "bip39": "^3.1.0",
     "zod": "^3.25.0"
-  },
-  "devDependencies": {
-    "@apexfusion/vector-mcp-shared": "*"
   },
   "engines": {
     "node": ">=22"

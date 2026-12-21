@@ -15,5 +15,5 @@
     // tests be typechecked rather than excluded from the gate.
     "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*", "test/**/*"]
+  "include": ["test/**/*"]
 }

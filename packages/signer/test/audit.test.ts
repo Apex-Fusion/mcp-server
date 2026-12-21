@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { AuditLog, type AuditEntry } from '../src/audit.ts';
+import { AuditLog, type AuditEntry } from './reference/audit.ts';
 
 let dir: string;
 let logPath: string;

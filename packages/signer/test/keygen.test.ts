@@ -1,8 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as CML from '@anastasia-labs/cardano-multiplatform-lib-nodejs';
-import { generateKey, printKeygen } from '../src/keygen.ts';
-import { loadConfig } from '../src/config.ts';
+import { generateKey, printKeygen } from './reference/keygen.ts';
+import { loadConfig } from './reference/config.ts';
 
 describe('keygen', () => {
   test('produces a bech32 ed25519 key and the matching mainnet enterprise address', () => {

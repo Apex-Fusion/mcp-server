@@ -12,9 +12,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
-import { MnemonicKeySource } from '../../src/keysource.ts';
-import { loadConfig } from '../../src/config.ts';
-import { publicKeyOf, signTransaction } from '../../src/sign.ts';
+import { MnemonicKeySource } from '../reference/keysource.ts';
+import { loadConfig } from '../reference/config.ts';
+import { publicKeyOf, signTransaction } from '../reference/sign.ts';
 
 const TEST_MNEMONIC =
   'test walk nut penalty hip pave soap entry language right filter choice';

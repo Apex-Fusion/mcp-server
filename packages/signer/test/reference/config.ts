@@ -18,8 +18,8 @@ export interface SignerConfig {
 }
 
 function repoRootDefault(): string {
-  // From packages/signer/build/index.js, three levels up is the repo root.
-  return resolve(__dirname, '../../..');
+  // The test reference is one level deeper than the published build/index.js.
+  return resolve(__dirname, '../../../..');
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): SignerConfig {

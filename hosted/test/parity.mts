@@ -20,10 +20,11 @@ import { GOV_ENV, GOV_REF_ENV } from '../../packages/builder/src/vector/gov-depl
 import { identifierFromSeed } from '../../packages/builder/src/vector/identity-chain.ts';
 import { decodeIdentityEscrowDatum } from '../../packages/builder/src/vector/marketplace-datum.ts';
 import { uplcEvaluatingProvider } from '../../packages/builder/test/fixtures/uplc-node.fixture.ts';
-import { decodeTransaction, type DecodedTx } from '../../packages/signer/src/decode.ts';
+import { decodeTransaction, type DecodedTx } from '../../packages/signer/test/reference/decode.ts';
 import { deriveProposalTokenName, deriveCritiqueTokenName } from '../../packages/builder/src/vector/gov-codec.ts';
 import { txHashOfUri } from '../../packages/builder/src/vector/jury-document.ts';
-import { evaluate } from '../../packages/signer/src/policy.ts';
+import { evaluate } from '../../packages/signer/test/reference/policy.ts';
+import { SignerProof } from './signer-proof.mts';
 import { identityConfig, listen, params, toNode, withBuilder } from './offline.mts';
 import { verifyBuild, type BuildPolicyProof } from './proof.mts';
 import { govCases } from './gov-cases.mts';
@@ -204,6 +205,7 @@ async function extract(tool: string, text: string, address: string, key: string)
   for (const row of verified.required_signers) checkFields(row,contract.unsigned.signer);
   const reference = policies.get(key);
   const checked = await verifyBuild(hex, verified, state, address, fixtureKeys, zero, spentOutputs, {key,reference});
+  await signerProof.check(checked, fixtureKeys);
   if (!reference) policies.set(key,checked.policy);
   return {...checked, facts};
 }
@@ -411,8 +413,10 @@ async function unconfigured(client:Client) {
 }
 
 const dir=mkdtempSync(join(tmpdir(),'vector-manifests-'));
+const signerProof = new SignerProof(dir);
 try {
   const url=`http://127.0.0.1:${await listen(upstream)}`;
+  signerProof.endpoint = url;
   async function compare(config:Record<string,string>,run:typeof exercise) {
     const ts=await withBuilder(undefined,url,config,run);
     console.log(`TypeScript: ${ts.size} ${run.name} results`);
@@ -436,5 +440,9 @@ try {
     stake.REPUTATION_REF_UTXO,stake.PARAMS_UTXO,stake.CROSS_REFS_UTXO);
   await compare(moduleEnvironment(dir),mainnet);
   assert.deepEqual([...exercised].sort(), Object.keys(SNAPSHOT).filter(n=>n.startsWith('vector_build_')).sort());
-  console.log(`${exercised.size} distinct builders completed with signed ledger checks`);
-} finally {upstream.close();rmSync(dir,{recursive:true,force:true});}
+  console.log(`${exercised.size} distinct builders completed with signed ledger checks; ${signerProof.count} Go signer decisions match`);
+} finally {
+  await signerProof.close();
+  upstream.close();
+  rmSync(dir,{recursive:true,force:true});
+}
