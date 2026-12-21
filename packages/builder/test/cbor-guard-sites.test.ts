@@ -261,8 +261,8 @@ describe('the input of a caller is checked before a library reads it', () => {
     for (const name of ['initialDatum', 'datum', 'redeemer']) assert.ok(build.includes(`assertDatumInput(p.${name}, '${name}')`), `${name} is checked`);
   });
 
-  test('the signer checks the bytes before each decoder call', () => {
-    const directory = join(PACKAGES, 'signer/src');
+  test('the TypeScript signer reference checks the bytes before each CML decoder call', () => {
+    const directory = join(PACKAGES, 'signer/test/reference');
     for (const path of sourceFiles(directory)) {
       const code = codeOf(path);
       const reads = [...code.matchAll(/\bfrom_cbor_hex\s*\(/g)].map((match) => match.index!);
