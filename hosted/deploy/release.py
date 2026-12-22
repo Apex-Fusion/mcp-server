@@ -23,7 +23,6 @@ from uuid import uuid4
 
 
 IMAGE = "ghcr.io/apex-fusion/web3-mcp-go"
-LEGACY_IMAGE = "ghcr.io/apex-fusion/web3-mcp"
 SLOTS = {3000: ("vector-mcp", 9300), 3001: ("vector-mcp-go-3001", 9301), 3002: ("vector-mcp-go-3002", 9302)}
 GRACE_SECONDS = 370
 WAIT_SECONDS = GRACE_SECONDS + 30
@@ -174,7 +173,7 @@ class Slot:
                 and (not self.tools and not self.config or re.fullmatch(HEX, self.tools)
                      and re.fullmatch(HEX, self.config)), "Invalid release slot.")
         object.__setattr__(self, "families", family_set(self.families))
-        require(self.config or not self.families, "A legacy slot cannot have deployment families.")
+        require(self.config or not self.families, "A slot with no configuration cannot have deployment families.")
 
 
 @dataclass(frozen=True)
@@ -213,7 +212,6 @@ class Container:
     id: str
     image: str
     running: bool
-    legacy: bool
     started: str
     ticket: str
 
@@ -432,16 +430,14 @@ class Host:
             image, running, started, bindings, mode, networks, ticket = map(json.loads, outputs)
         except ValueError:
             raise Refusal("Docker did not return the slot configuration.") from None
-        legacy = port == 3000 and image.startswith((LEGACY_IMAGE + ":", LEGACY_IMAGE + "@"))
-        expected = {"3000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port)}]}
-        if not legacy:
-            require(re.fullmatch(re.escape(IMAGE) + "@sha256:" + HEX, image), "Unknown slot image.")
-            expected_networks = {self.bridge} if running or networks else set()
-            require(mode == self.bridge and set(networks or {}) == expected_networks,
-                    "The Go slot must use only the dedicated Docker bridge.")
-            expected["9090/tcp"] = [{"HostIp": "127.0.0.1", "HostPort": str(metrics)}]
+        require(re.fullmatch(re.escape(IMAGE) + "@sha256:" + HEX, image), "Unknown slot image.")
+        expected_networks = {self.bridge} if running or networks else set()
+        require(mode == self.bridge and set(networks or {}) == expected_networks,
+                "The Go slot must use only the dedicated Docker bridge.")
+        expected = {"3000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port)}],
+                    "9090/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(metrics)}]}
         require(bindings == expected, "A slot does not bind its ports solely to loopback.")
-        return Container(ids[0], image, running, legacy, started, ticket)
+        return Container(ids[0], image, running, started, ticket)
 
     def check_bridge(self):
         version = self.docker("Check Docker version", "version", "--format", "{{.Server.Version}}")
@@ -496,16 +492,10 @@ class Host:
         old = self.inspect(state.retired.port)
         if old:
             require(old.id == state.retired.container, "A retired slot was replaced. Do not remove it.")
-            if old.legacy:
-                # A legacy "always" policy must not reclaim slot 3000 on daemon restart.
-                self.docker("Disable the archived container restart policy", "update", "--restart", "no", old.id)
             if old.running:
                 self.docker("Stop drained slot", "stop", "--time", str(GRACE_SECONDS), old.id,
                             timeout=GRACE_SECONDS + 10)
-            if old.legacy:
-                self.docker("Archive the stopped TypeScript container", "rename", old.id, "vector-mcp-ts-rollback")
-            else:
-                self.docker("Remove drained slot", "rm", old.id)
+            self.docker("Remove drained slot", "rm", old.id)
         state = replace(state, retired=None)
         self.save(state)
         return state
@@ -554,7 +544,7 @@ class Host:
         require(not stage.target and self.selected() == state.active.port, "The candidate may have served requests.")
         found = self.inspect(stage.port)
         if found:
-            require(not found.legacy and found.ticket == stage.ticket, "The candidate slot was replaced.")
+            require(found.ticket == stage.ticket, "The candidate slot was replaced.")
             self.docker("Remove candidate that never served", "rm", "-f", found.id)
         state = replace(state, stage=None)
         self.save(state)
@@ -572,8 +562,10 @@ class Host:
                 retired=Slot(**data["retired"]) if data["retired"] else None, stage=Stage(**stage) if stage else None,
                 rolling_back=data["rolling_back"], reuse_after=data["reuse_after"], boot=data["boot"],
             )
+        # A new or rebuilt origin has no state. Adopt the container that the operator started on the routed slot.
         current = self.inspect(port)
-        require(current and current.legacy and current.running, "The prepared route must start at the legacy slot.")
+        require(current and current.running,
+                f"No release state exists. First start the Go image at a digest as {SLOTS[port][0]} on port {port}.")
         return State(Slot(port, current.id))
 
     def save(self, state):
@@ -581,14 +573,14 @@ class Host:
 
     def known(self, slot):
         current = self.inspect(slot.port)
-        require(current and current.id == slot.container and current.legacy == (not slot.config),
-                "The recorded slot was replaced. Do not change the route.")
+        require(current and current.id == slot.container, "The recorded slot was replaced. Do not change the route.")
         return current
 
     def checked(self, slot, routed=False, wait=0, ready=True):
         current = self.known(slot)
         require(current.running, "The recorded slot is not running.")
-        self.probe.check(slot, routed=routed, wait=wait, magic=self.magic if ready and not current.legacy else None)
+        # An adopted slot has unknown deployment families, so it cannot have a private readiness proof.
+        self.probe.check(slot, routed=routed, wait=wait, magic=self.magic if ready and slot.config else None)
         require(self.known(slot) == current, "The recorded slot changed during readiness checks.")
 
     def after_switch(self, state, **values):
@@ -635,7 +627,8 @@ class Host:
         return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
     def already(self, state, image, tools, fingerprint):
-        if self.known(state.active).image != image:
+        # An adopted slot has no checked inventory or configuration, so it is not a release.
+        if self.known(state.active).image != image or not state.active.config:
             return False
         require(state.active.tools == tools, "The active digest has a different checked inventory.")
         return state.active.config == fingerprint

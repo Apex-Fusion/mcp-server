@@ -11,11 +11,12 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from release import Container, DOCKER, ENDPOINTS, GRACE_SECONDS, Host, IMAGE, LEGACY_IMAGE, MARKER, NANO, NGINX_MAP
-from release import PROTOCOL, Probe, Refusal, RUN_LABEL, SLOTS, WAIT_SECONDS, inventory, route_text
+from release import Container, DOCKER, ENDPOINTS, GRACE_SECONDS, Host, IMAGE, MARKER, NANO, NGINX_MAP
+from release import PROTOCOL, Probe, Refusal, RUN_LABEL, SLOTS, Slot, WAIT_SECONDS, inventory, route_text
 
 
 A, B, C, D, E = ('sha256:' + c * 64 for c in 'abcde')
+FIRST = 'sha256:' + '0' * 64  # The digest that the operator started by hand.
 GENESIS = 67  # Synthetic network magic.
 PRIVATE_PORTS = {metrics: port for port, (_, metrics) in SLOTS.items()}
 FAMILY_ENV = {
@@ -57,11 +58,10 @@ class Origin(Host):
         self.reloads = []
         self.pulls = []
         self.stops = []
-        self.containers = {3000: Container('1' * 64, LEGACY_IMAGE + ':' + '0' * 40, True, True, 'legacy', '')}
+        # The operator starts the first container of a new origin by hand, on the routed slot.
+        self.containers = {3000: Container('1' * 64, f'{IMAGE}@{FIRST}', True, 'operator', '')}
         self.creation_count = 2
-        self.environments = {}
-        self.legacy_backup = None
-        self.legacy_restart = 'always'
+        self.environments = {'1' * 64: dict(self.env)}
         self.bad_inventory = set()
         self.readiness = {}
         self.fail_after_switch = set()
@@ -216,28 +216,21 @@ class Origin(Host):
             for port, (name, _) in SLOTS.items():
                 if op[-1] == f'name=^/{name}$':
                     return self.containers[port].id if port in self.containers else ''
-        if op[0] in ('container', 'stop', 'rename', 'rm', 'update'):
+        if op[0] in ('container', 'stop', 'rm'):
             (port, found), = [(p, c) for p, c in self.containers.items() if c.id in op]
             if op[0] == 'container':
                 if op[-2] == '{{json .Config.Env}}':
                     return json.dumps([f'{k}={v}' for k, v in self.environments[found.id].items()])
-                bindings = {'3000/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(port)}]}
-                if not found.legacy:
-                    bindings['9090/tcp'] = [{'HostIp': '127.0.0.1', 'HostPort': str(SLOTS[port][1])}]
+                bindings = {'3000/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(port)}],
+                            '9090/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(SLOTS[port][1])}]}
                 return '\n'.join(map(json.dumps, [found.image, found.running, found.started, bindings,
                                                   self.bridge, {self.bridge: {}}, found.ticket]))
             assert port != self.live_port
-            if op[0] == 'update':
-                assert found.legacy and op[1] == '--restart'
-                self.legacy_restart = op[2]
-            elif op[0] == 'stop':
+            if op[0] == 'stop':
                 self.stops.append(port)
                 self.containers[port] = replace(found, running=False)
             else:
-                if op[0] == 'rename':
-                    self.legacy_backup = self.containers[port]
-                else:
-                    self.environments.pop(found.id, None)
+                self.environments.pop(found.id, None)
                 del self.containers[port]
             return ''
         if op[0] == 'pull' or (op[0] == '--config' and op[2] == 'pull'):
@@ -254,7 +247,7 @@ class Origin(Host):
             assert key == RUN_LABEL
             cid = f'{self.creation_count:064x}'
             self.creation_count += 1
-            self.containers[port] = Container(cid, op[-1], True, False, f'fixture-{cid}', ticket)
+            self.containers[port] = Container(cid, op[-1], True, f'fixture-{cid}', ticket)
             self.environments[cid] = dict(line.split('=', 1) for line in input_text.splitlines())
             if self.interrupt_stage:
                 self.interrupt_stage = False
@@ -278,6 +271,37 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual({port: c.id for port, c in origin.containers.items()}, expected)
         self.assertIsNone(state.stage)
         self.assertEqual(state.active.port, origin.live_port)
+
+    def test_first_release_adopts_the_operator_container(self):
+        origin = Origin(self)
+        adopted = Slot(3000, origin.containers[3000].id)
+        # The operator container has this digest, but no release checked it. So a new candidate starts.
+        guard = origin.wait(FIRST, TOOL_HASH)
+        origin.deploy(FIRST, TOOL_HASH, guard)
+        state = origin.state(origin.live_port)
+        self.assertEqual(origin.reloads, [3001])
+        self.assertEqual(state.active.tools, TOOL_HASH)
+        self.assertEqual(state.previous, adopted)
+        self.assert_slots_recorded(origin)
+        origin.rollback()
+        self.assertEqual(origin.state(origin.live_port).active, adopted)
+        self.assert_slots_recorded(origin)
+
+    def test_first_release_refuses_without_a_running_operator_container(self):
+        for case, change, refusal in (
+            ('missing', None, 'No release state'),
+            ('stopped', {'running': False}, 'No release state'),
+            ('image tag', {'image': f'{IMAGE}:{"0" * 40}'}, 'Unknown slot image'),
+            ('other image', {'image': f'registry.invalid/other@{FIRST}'}, 'Unknown slot image'),
+        ):
+            with self.subTest(case):
+                origin = Origin(self)
+                container = origin.containers.pop(3000)
+                if change:
+                    origin.containers[3000] = replace(container, **change)
+                with self.assertRaisesRegex(Refusal, refusal):
+                    origin.deploy(A, TOOL_HASH, '0' * 64)
+                self.assertEqual((origin.pulls, origin.reloads), ([], []))
 
     def test_switch_and_later_rollback_keep_the_old_request(self):
         origin = Origin(self)
@@ -486,11 +510,6 @@ class ReleaseTest(unittest.TestCase):
         origin.release(E)
         self.assertEqual(origin.reloads, [3001, 3002, 3000, 3001, 3002])
         self.assertEqual(origin.stops, [3000, 3001, 3002])
-        self.assertTrue(origin.legacy_backup.legacy)
-        self.assertFalse(origin.legacy_backup.running)
-        if origin.legacy_restart == 'always':
-            # An archived container still has the old bindings. A restart can reclaim them.
-            origin.containers[3000] = replace(origin.legacy_backup, running=True)
         self.assert_slots_recorded(origin)
 
     def test_wait_stops_if_operator_rolls_back(self):
