@@ -1,12 +1,19 @@
 services:
   vector-mcp:
-    build: .
+    build: ./hosted
     container_name: vector-mcp
     restart: unless-stopped
     ports:
       - "127.0.0.1:3000:3000"
+    # Optional settings. `required` needs Docker Compose 2.24 or later.
+    env_file:
+      - path: .env
+        required: false
+    # `environment` wins over `env_file`. So each testnet line below reads the value from the shell or from .env
+    # and uses the default only when there is none.
     environment:
-      - VECTOR_OGMIOS_URL=https://ogmios.vector.testnet.apexfusion.org
-      - VECTOR_KOIOS_URL=https://v2.koios.vector.testnet.apexfusion.org/
-      - VECTOR_SUBMIT_URL=https://submit.vector.testnet.apexfusion.org/api/submit/tx
-      - VECTOR_EXPLORER_URL=https://vector.testnet.apexscan.org
+      - PORT=3000 # the port mapping above expects this port
+      - VECTOR_OGMIOS_URL=${VECTOR_OGMIOS_URL:-https://ogmios.vector.testnet.apexfusion.org}
+      - VECTOR_KOIOS_URL=${VECTOR_KOIOS_URL:-https://v2.koios.vector.testnet.apexfusion.org/}
+      - VECTOR_SUBMIT_URL=${VECTOR_SUBMIT_URL:-https://submit.vector.testnet.apexfusion.org/api/submit/tx}
+      - VECTOR_EXPLORER_URL=${VECTOR_EXPLORER_URL:-https://vector.testnet.apexscan.org}

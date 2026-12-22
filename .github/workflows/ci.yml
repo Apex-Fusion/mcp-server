@@ -13,8 +13,32 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CGO_ENABLED: '0'
+  GOTOOLCHAIN: local
+
 jobs:
-  build-and-test:
+  hosted:
+    runs-on: self-hosted
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hosted/go.mod
+          cache-dependency-path: hosted/go.sum
+
+      - name: Test and build the server
+        run: |
+          go -C hosted test -mod=readonly ./...
+          go -C hosted build -mod=readonly -trimpath -o /dev/null ./cmd/vector-mcp
+
+      - name: Test the release scripts offline
+        run: |
+          bash -n hosted/deploy/ssh-release.sh
+          python3 -B -m unittest discover -s hosted/deploy -p 'test_*.py'
+
+  signer:
     runs-on: self-hosted
     timeout-minutes: 15
     steps:
@@ -23,113 +47,17 @@ jobs:
         with:
           go-version-file: packages/signer/go.mod
           cache-dependency-path: packages/signer/go.sum
-
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
-      - name: Install dependencies
-        run: npm ci
+      # The test cache does not see the recorded builder transactions in hosted/.
+      - name: Test the signer
+        run: go -C packages/signer test -mod=readonly -count=1 ./...
 
-      - name: Test the local signer
-        run: go -C packages/signer test -mod=readonly ./...
-
-      - name: Build the TypeScript builder
-        run: npm run build -w @apexfusion/vector-mcp-builder
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Unit tests
-        run: npm run test:unit
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Tool inventory smoke test
-        run: npm run test:smoke
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Auth gating and rate-limit integration tests
-        run: npm run test:integration:auth
-
-      - name: Signer smoke test
-        run: npm run test:smoke:signer
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Check the release archive through npx
+      - name: Check the npm release through npx
         run: |
           mkdir -p build
-          npm pack -w @apexfusion/vector-mcp-signer --pack-destination "$PWD/build"
-          node packages/signer/test/packed.mjs build/apexfusion-vector-mcp-signer-*.tgz
-          go -C packages/signer test -mod=readonly -count=1 -tags signer_archive -run '^TestOfflineBinary$' .
-
-  typecheck:
-    runs-on: self-hosted
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Check the offline proof and its transaction cases
-        run: |
-          node_modules/.bin/tsc --ignoreConfig --noEmit --target es2022 --module esnext \
-            --moduleResolution bundler --allowImportingTsExtensions --skipLibCheck \
-            --types node --resolveJsonModule --strict hosted/test/*.mts
-
-  hosted-go:
-    runs-on: self-hosted
-    timeout-minutes: 15
-    env:
-      CGO_ENABLED: '0'
-      GOTOOLCHAIN: local
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: hosted/go.mod
-          cache-dependency-path: |
-            hosted/go.sum
-            packages/signer/go.sum
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Test Go and build the hosted binary
-        run: |
-          go -C hosted test -mod=readonly ./...
-          mkdir -p build
-          go -C hosted build -mod=readonly -trimpath -o ../build/vector-go ./cmd/vector-mcp
-
-      - name: Test release scripts offline
-        run: |
-          bash -n hosted/deploy/ssh-release.sh
-          python3 -B -m unittest discover -s hosted/deploy -p 'test_*.py'
-
-      - name: Build the TypeScript reference and the Go signer
-        run: |
-          npm ci
-          npm run build
-
-      - name: Compare hosted builders and check the shared contract
-        run: |
-          node --import tsx hosted/test/compare.mts build/vector-go
-          node --import tsx hosted/test/parity.mts build/vector-go
-
-      - name: Check the Go HTTP contract
-        run: |
-          VECTOR_TEST_BUILDER_BINARY="$PWD/build/vector-go" node --import tsx --test \
-            packages/builder/test/integration/{http-surface,rate-limit-gating,streamable-http-gating}.test.ts
+          npm pack ./packages/signer --pack-destination build
+          SIGNER_ARCHIVE=$(echo "$PWD"/build/apexfusion-vector-mcp-signer-*.tgz) \
+            go -C packages/signer test -mod=readonly -count=1 -tags signer_archive .

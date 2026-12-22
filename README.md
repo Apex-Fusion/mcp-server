@@ -8,63 +8,29 @@ Built on [Ogmios](https://ogmios.dev/) + [Koios](https://www.koios.rest/) - no B
 
 ## Hosted servers - no install
 
-Hosted instances run on both networks. The 87 tools described below are the code of this release; each hosted instance serves them once the release deploys there (testnet automatically on push to `main`, mainnet on a deliberate cutover dispatch):
+Hosted servers run on both networks. Both run the Go code in [`hosted/`](hosted). Testnet deploys automatically after a
+push to `main`. Mainnet gets a testnet-checked image on a separate manual promotion, so it can be older for a time.
+The tool tables below describe this code. The tool list of your client shows what a server serves now.
 
 | Network | Endpoint |
 |---------|----------|
 | Mainnet | `https://mcp.vector.mainnet.apexfusion.org/mcp` |
 | Testnet | `https://mcp.vector.testnet.apexfusion.org/mcp` |
 
-> **Deployment status: both networks are current with the non-custodial migration, and only
-> with that.** Both hosted instances run the completed migration: testnet since the
-> 2026-07-31 morning merges (auto-deployed from `main`), mainnet since a deliberate cutover
-> deploy the same day (see
-> [docs/architecture/non-custodial-split.md](docs/architecture/non-custodial-split.md), section
-> 11, "Rollout", for the full history). This does not mean a hosted instance serves every
-> tool listed below: the marketplace and reputation tools are newer than those deploys, and an instance
-> serves them only once the release that adds them has deployed there (until then its tool
-> list is shorter than the one below; a client's tool list shows what an instance serves right
-> now). **Both hosted instances are open access - no bearer token is required to connect.**
-> Callers are admitted anonymously with per-IP rate limiting.
-> That is an access-control property, and it is separate from custody: neither instance
-> accepts a mnemonic from any caller, with or without a token. Self-hosted deployments can
-> still gate access with `MCP_AUTH_TOKENS` - see [Configuration](#configuration).
+- **Open access.** You need no bearer token. The server limits the [call rate](#rate-feedback) of each client IP.
+- **Keyless.** No tool accepts a mnemonic, a private key or other key material, and the server holds no wallet key. Each
+  `build_*` tool takes a wallet address and returns an unsigned transaction. Sign it on your computer with the
+  [local signer](#local-signer-non-custodial-path). Then send it with `vector_submit_transaction`. The
+  [design record](docs/architecture/non-custodial-split.md) gives the custody rules.
+- **Streamable HTTP only.** Connect to `/mcp`. The old SSE paths `/sse` and `/messages` answer 404.
 
-> **Transport: Streamable HTTP only, as of 2.0.0.** The legacy SSE pair (`/sse` +
-> `/messages`), deprecated by the MCP spec (2026-07-28 revision), was removed in this release -
-> those paths now answer 404. Every client connects to `/mcp`, the endpoint the table above
-> lists. This is a breaking change for SSE clients: reconnect with `--transport http` and the
-> `/mcp` URL (below). The server also answers any-origin CORS (browser MCP clients are
-> first-class callers) and exposes an unauthenticated `GET /health` liveness probe.
-> **This describes the code** - each hosted instance serves it once this release deploys there
-> (testnet automatically on push to `main`, mainnet on a deliberate cutover dispatch).
-
-Connect from Claude Code in one command. No token needed for the hosted instances.
+Connect from Claude Code with one command:
 
 ```bash
 claude mcp add --transport http vector-mcp https://mcp.vector.mainnet.apexfusion.org/mcp
 ```
 
-Swap in the testnet host to connect to testnet instead. Self-hosting (below) gives every
-caller open access to your own instance unless you set `MCP_AUTH_TOKENS`.
-
-> **Security notice: the non-custodial migration is complete, in this codebase and on both
-> hosted instances, as of the 2026-07-31 cutover deploy.** No tool in this repository accepts a
-> mnemonic, private key, or any other key material. Every `build_*` tool constructs an unsigned
-> transaction from a wallet *address* only, and every signing operation happens locally on your
-> own machine, through the local signer companion. Broadcast the signed result with
-> `vector_submit_transaction` - your seed phrase never leaves your machine, and no server
-> running this release ever holds one. This is enforced mechanically in the code, not just by
-> convention: the builder's custody boundary test scans every source file for key-material
-> vocabulary against an allowlist that is now empty and pinned at size zero, so a future change
-> cannot silently reintroduce a mnemonic parameter without failing that test by name.
-> **This describes this release and the 2026-07-31 deploy specifically** - a later deploy is a
-> separate operational action, not automatically covered by this notice; see the deployment
-> status note above and
-> [docs/architecture/non-custodial-split.md](docs/architecture/non-custodial-split.md) for the
-> full rollout history.
-
-Self-hosting instructions are below.
+Use the testnet host to connect to testnet. To run your own server, see [Self-hosting](#self-hosting).
 
 ## Local signer (non-custodial path)
 
@@ -332,7 +298,7 @@ The Module-3 reputation stake of an agent, on the deployment for the identity re
 `fad945ab20f61a58fbdf6a33a8f491899b7dd4167fb64200bc060424`, on Vector mainnet since 2026-11-03). The agent is an identity DID
 (`did:vector:<64 hex>`) whose record is Active; a DID of the legacy registry is refused, and the refusal names the identity form. A stake
 takes two builds. The owner then adds AP3X, replaces the staked capabilities, or takes AP3X out down to the module minimum. Each build tool
-is keyless: it checks the rules of the validator, lets Lucid run the deployed validator on the transaction, and returns the unsigned
+is keyless: it checks the rules of the validator, runs the deployed validator on the transaction, and returns the unsigned
 transaction with every key hash that must sign it: the controller key of the agent, the owner key of the stake, and the wallet (an exit
 needs the controller key only, besides the wallet). Step 1 is the exception: it only locks an opening output, no script runs, and only the
 wallet signs. The owner of the stake is `owner_key_hash` when it is passed; when it is not, step 1 takes the key of `changeAddress` and
@@ -393,120 +359,73 @@ confirmed with `vector_await_transaction`.
 
 ## Self-hosting
 
-The TypeScript builder remains available for self-hosting. The Go builder in `hosted/` uses
-the same [tool contract](hosted/contract/tool-schemas.snapshot.json). It does not need
-Node.js, a local wallet, or Kupo. Neither builder replaces the local signer.
-The two builders can select different funding inputs. Check the returned transaction,
-fee, signers and outputs before you sign.
+The server is one Go program in [`hosted/`](hosted). It needs no Node.js, no local wallet and no Kupo. It holds no
+wallet key: sign with the [local signer](#local-signer-non-custodial-path).
 
-To run the Go builder, use Go 1.26.10 or later. Set the environment variables directly.
-The Go process does not read `.env` files.
+The program reads its settings from environment variables. It reads no `.env` file. Pass the variables with Compose
+`env_file`, with `docker run --env-file`, or export them in your shell. [Configuration](#configuration) lists them.
+The defaults point to Vector testnet. [Mainnet endpoints](#mainnet-endpoints) gives the mainnet values.
+
+**If other people can reach your server, set `MCP_AUTH_TOKENS` first.** Without it, each person who can reach the
+port can use the server.
+
+### Docker Compose
+
+```bash
+docker compose up -d --build
+```
+
+[`docker-compose.yml`](docker-compose.yml) builds `hosted/`, publishes the server on `127.0.0.1:3000` only and uses the
+testnet endpoints. To change a setting, copy [`.env.example`](.env.example) to `.env` and edit it. Compose reads `.env`
+if the file exists. A value there replaces the testnet default. This needs Docker Compose 2.24 or later.
+
+### Docker
+
+```bash
+docker build -t vector-mcp hosted
+docker run -p 127.0.0.1:3000:3000 vector-mcp
+```
+
+Add `--env-file .env` to pass settings. The image holds only the program and the CA certificates, and it runs as uid
+65532. Each testnet deploy also publishes a public image, `ghcr.io/apex-fusion/web3-mcp-go:<commit sha>`. There is no
+`latest` tag.
+
+### From source
+
+Use Go 1.26.10 or later:
 
 ```bash
 go -C hosted build -mod=readonly -o ../build/vector-go ./cmd/vector-mcp
 ./build/vector-go
 ```
 
-To build the hosted image, run `docker build -t vector-mcp-go hosted`.
-The root Dockerfile still builds the TypeScript image.
+This server listens on port 3000 on all network interfaces, not only on loopback.
 
-### 1. Install and build
-
-Requires Node.js >= 22 (matches `engines` in every `package.json` and the Dockerfile's
-`node:22-alpine` base).
-
-```bash
-npm install
-npm run build -w @apexfusion/vector-mcp-builder
-```
-
-**Dependency advisories.** `npm audit` currently reports 1 low-severity advisory: an `esbuild`
-arbitrary-file-read issue that only triggers via its own Windows dev server, reachable solely
-through `tsup` (a build-time-only dependency, absent from the production image, which installs
-with `npm ci --omit=dev`). As of 2026-07-31 this tree carried 44 advisories, including 1
-critical (`tar`, GHSA-23hp-3jrh-7fpw) that arrived because `@cardano-sdk/crypto` - pulled in
-transitively through `@lucid-evolution/lucid` - declared the entire `npm` CLI package as a
-runtime dependency. That dependency was dead weight: `@cardano-sdk/crypto`'s own published code
-never requires `npm`, and neither `npm` nor `tar` appears anywhere in this server's built
-bundle. Regenerating the lockfile picked up a newer `@cardano-sdk/crypto` release that dropped
-the stray dependency outright, clearing all 43 of those advisories without any override needed;
-`package.json` also carries a defensive `overrides` pin on `tar` and `brace-expansion` against
-future regressions, though it is not what resolved this one.
-
-### 2. Configure environment (optional)
-
-```bash
-cp .env.example .env
-# Edit .env with your endpoint URLs (defaults point to Vector testnet; mainnet URLs below)
-```
-
-Every `build_*` tool is keyless: it takes a wallet address, never a mnemonic. No tool call
-against this server ever needs a mnemonic parameter, for any family - see the security notice
-above.
-
-### 3. Run
-
-```bash
-npm start
-# Server listens on port 3000 (configurable via PORT env var)
-```
-
-Connect:
+### Connect
 
 ```bash
 claude mcp add --transport http vector-mcp http://localhost:3000/mcp
 ```
 
-Add `--header "Authorization: Bearer <your-token>"` if you set `MCP_AUTH_TOKENS`. A liveness
-probe is at `GET /health` - unauthenticated, returns `{"status":"ok","version":"<version>"}`.
-
-If this instance will be reachable by anyone but you, set `MCP_AUTH_TOKENS` first - see [Configuration](#configuration) below.
-
-### 4. Add to Claude Desktop
-
-Add to your Claude Desktop MCP config (`claude_desktop_config.json`):
-
-```json
-{
-  "mcpServers": {
-    "vector": {
-      "command": "node",
-      "args": ["/path/to/vector-mcp-server/packages/builder/build/index.js"],
-      "env": {
-        "VECTOR_OGMIOS_URL": "https://ogmios.vector.testnet.apexfusion.org",
-        "VECTOR_SUBMIT_URL": "https://submit.vector.testnet.apexfusion.org/api/submit/tx",
-        "VECTOR_KOIOS_URL": "https://koios.vector.testnet.apexfusion.org/",
-        "VECTOR_EXPLORER_URL": "https://vector.testnet.apexscan.org"
-      }
-    }
-  }
-}
-```
-
-For mainnet, use the mainnet endpoint table below. (No local setup needed if you use the hosted servers above.)
-
-### Docker
-
-```bash
-docker build -t vector-mcp .
-docker run -p 3000:3000 vector-mcp
-```
-
-If this instance will be reachable by anyone but you, set `MCP_AUTH_TOKENS` first - see [Configuration](#configuration) below (`docker-compose.yml` in this repo binds `127.0.0.1` by default; the command above does not).
+The server speaks Streamable HTTP, not stdio. Configure each other client with the URL `http://localhost:3000/mcp`.
+Add `--header "Authorization: Bearer <your-token>"` if you set `MCP_AUTH_TOKENS`. `GET /health` needs no token and
+returns `{"status":"ok","version":"<version>"}`.
 
 ## Configuration
 
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `PORT` | HTTP server port | `3000` |
+| `VECTOR_METRICS_ADDR` | Private listener for `GET /metrics` and `GET /readyz`. Do not make it public. | `127.0.0.1:9090` |
 | `VECTOR_OGMIOS_URL` | Ogmios HTTP JSON-RPC endpoint | `https://ogmios.vector.testnet.apexfusion.org` |
-| `VECTOR_OGMIOS_WS_POOL_SIZE` | Go only. Maximum persistent connections for Ogmios queries, from `1` to `32`. Use `0` for HTTP without the parameter cache. | `16` in the hosted image, `0` in the standalone binary |
+| `VECTOR_OGMIOS_WS_POOL_SIZE` | Maximum persistent connections for Ogmios queries, from `0` to `32`. With `0` the server uses HTTP and does not cache protocol parameters. | `16` in the Docker image, `0` in the binary |
 | `VECTOR_KOIOS_URL` | Koios REST API endpoint | `https://v2.koios.vector.testnet.apexfusion.org/` |
 | `VECTOR_SUBMIT_URL` | Transaction submit API | `https://submit.vector.testnet.apexfusion.org/api/submit/tx` |
 | `VECTOR_EXPLORER_URL` | Block explorer base URL | `https://vector.testnet.apexscan.org` |
-| `VECTOR_MARKETPLACE_INDEXER_URL` | Marketplace indexer behind the `vector_marketplace_*` tools. Read at startup, before any `.env` file is loaded, so it must be set as a real environment variable. Trailing slashes are ignored. A testnet-configured instance reads the mainnet indexer with testnet Koios, so either set this variable there or treat the marketplace tools as mainnet-only | `https://mp-indexer.vector.apexfusion.org` |
+| `VECTOR_MARKETPLACE_INDEXER_URL` | Marketplace indexer behind the `vector_marketplace_*` tools. Trailing slashes are ignored. A testnet-configured instance reads the mainnet indexer with testnet Koios, so either set this variable there or treat the marketplace tools as mainnet-only | `https://mp-indexer.vector.apexfusion.org` |
 | `VECTOR_IDENTITY_GATEWAY_URL` | Identity gateway behind `vector_resolve_did` and the canonical-DID path of `vector_get_agent_profile` (`GET /1.0/identifiers/{did}`). Trailing slashes are ignored | `https://id.vector.apexfusion.org` |
-| `VECTOR_BLOCKFROST_URL` | Blockfrost behind the CBOR form of document metadata (`GET /txs/{hash}/metadata/cbor`): `vector_get_document` and the claim and challenge tools use it when Koios gives no JSON for the label 22084 metadata of a transaction. Read when a tool is called, so a `.env` value applies. Trailing slashes are ignored. A testnet-configured instance needs the testnet Blockfrost here | `https://blockfrost.vector.mainnet.apexfusion.org` |
+| `VECTOR_BLOCKFROST_URL` | Blockfrost behind the CBOR form of document metadata (`GET /txs/{hash}/metadata/cbor`): `vector_get_document` and the claim and challenge tools use it when Koios gives no JSON for the label 22084 metadata of a transaction. Trailing slashes are ignored. A testnet-configured instance needs the testnet Blockfrost here | `https://blockfrost.vector.mainnet.apexfusion.org` |
+| `FILEBASE_ACCESS_KEY`, `FILEBASE_SECRET_KEY`, `FILEBASE_BUCKET` | Filebase (IPFS) access for the `proposalDocument` and `critiqueDocument` inputs of the Module-6 build tools: the server uploads the document and puts its `ipfs://` URI in the datum. Without all three values, pass the document hash and `storageUri` instead | unset |
 | `VECTOR_IDENTITY_LEGACY_ROOT` | Identity registry deployment value: the Merkle root of the adoption allowlist (64 hex). With `VECTOR_IDENTITY_CONFIG_SEED` it gives every identity-marketplace script: the server applies the parameters of the unapplied scripts (identity-marketplace blueprint, agents-marketplace 1643583) at startup. Set both or neither; a malformed value stops the start | unset (identity tools answer "not configured") |
 | `VECTOR_IDENTITY_CONFIG_SEED` | Identity registry deployment value: the seed output of the configuration seal (`<txid>#<index>`) | unset |
 | `VECTOR_IDENTITY_POLICY_ID` | Optional check: the published identity policy; the start fails when the two values above give another one | unset |
@@ -525,13 +444,13 @@ If this instance will be reachable by anyone but you, set `MCP_AUTH_TOKENS` firs
 | `VECTOR_MCP_MAX_SESSIONS_PER_IDENTITY` | Max concurrent `/mcp` sessions per identity before the oldest is evicted (min `1`) | `32` |
 | `MCP_AUTH_TOKENS` | Bearer tokens that may call this server. Comma-separated; each entry is `label:token` or a bare token. **When unset, the server is open to anyone who can reach it.** | _(unset - auth disabled)_ |
 
-The numeric settings above reject malformed values at startup. The error names the
-setting so you can correct it before you start the server again.
+The rate, session and pool settings reject a malformed value at startup. The error names the
+setting, so you can correct it before you start the server again.
 
 ### Hosted Ogmios reads
 
-Keep `VECTOR_OGMIOS_URL` as an HTTP or HTTPS URL. With the pool enabled, the Go
-builder uses the same path over WS or WSS for network and ledger queries. The
+Keep `VECTOR_OGMIOS_URL` as an HTTP or HTTPS URL. With the pool enabled, the server
+uses the same path over WS or WSS for network and ledger queries. The
 proxy must accept the WebSocket upgrade. Connections open on demand and close
 after 60 seconds idle. Each connection carries one query at a time. A failed
 upgrade does not switch traffic to HTTP. Evaluation and submission still use
@@ -549,7 +468,7 @@ The quota is shared across sessions for one identity. Without authentication, on
 has one quota. Read calls and build calls use the same quota. Opening a session does not use
 a call. A restart clears the counters.
 
-Both servers expose these HTTP headers to browser clients when a tool reaches its quota check:
+The server exposes these HTTP headers to browser clients when a tool reaches its quota check:
 
 | Header | Meaning |
 |---|---|
@@ -593,12 +512,11 @@ it, lives in your local signer instead - see `VECTOR_SIGNER_SPEND_LIMIT_PER_TX` 
 > **Error responses do not echo configured endpoints.** This covers every failure
 > mode a network call can produce, not just an HTTP-level rejection: a DNS
 > failure, a dropped connection, and a malformed (non-JSON) response body are all
-> sanitised the same way an ordinary `4xx`/`5xx` status is - the underlying HTTP
-> client is the platform's native `fetch`, chosen in part because its own errors
-> do not embed the request URL the way some polyfills do. A failed Ogmios or
-> Koios query is this server's own infrastructure problem, not something the
-> caller can act on - it is reported by service name and status only, for
-> example "Ogmios request failed (queryLedgerState/utxo): 503 Service
+> sanitised the same way an ordinary `4xx`/`5xx` status is. The server writes its
+> own message and keeps the transport error, which can hold the URL, out of it. A
+> failed Ogmios or Koios query is this server's own infrastructure problem, not
+> something the caller can act on - it is reported by service name and status only,
+> for example "Ogmios request failed (queryLedgerState/utxo): 503 Service
 > Unavailable" or, for a connection failure, "...: network error". A rejected
 > transaction submission is different: the ledger's verdict on the CALLER'S OWN
 > transaction (a bad input, an unmet script condition, a fee too small) stays in
@@ -609,11 +527,12 @@ it, lives in your local signer instead - see `VECTOR_SIGNER_SPEND_LIMIT_PER_TX` 
 > reported as an infrastructure failure instead ("...: network error"), never
 > worded as a ledger rejection, since nothing looked at the transaction at all.
 > Neither case ever echoes the configured `VECTOR_OGMIOS_URL` / `VECTOR_KOIOS_URL`
-> / `VECTOR_SUBMIT_URL` value itself. Protect the TypeScript server logs. The Go service
-> logs the result class and timing without request data or endpoint names. **Known limit:** the
-> submission-rejection scrub removes http(s) URLs and the three endpoints above
-> by name - a rejection body that happens to name some other internal hostname
-> passes through unscrubbed, bounded by a 2000-character cap.
+> / `VECTOR_SUBMIT_URL` value itself. The server log holds no request data: a
+> failed or slow tool call gives one line with the tool family, the outcome and the
+> timing. **Known limit:** the submission-rejection scrub removes http(s) and ws(s)
+> URLs and the host names of the three endpoints above - a rejection body that
+> happens to name some other internal hostname passes through unscrubbed, bounded
+> by a 2000-character cap.
 
 ### Mainnet endpoints
 
@@ -629,18 +548,18 @@ The tool `vector_verify_signature_at` needs `VECTOR_OGMIOS_URL` and `VECTOR_IDEN
 ## Hosted release
 
 The testnet workflow runs only after CI passes on the current `main` push.
-It uses a separate `web3-mcp-go` image. Mainnet promotion takes the successful testnet
+It publishes the `web3-mcp-go` image and deploys that digest. Mainnet promotion takes the successful testnet
 run ID and its `sha256:` digest. It checks the receipt and the source CI run.
 It uses the release code from the source commit in that receipt. It does not rebuild
 the image or accept `latest`. Protect the `mainnet` environment with required reviewers.
 Use a separate approval for each network.
 
-Before the first switch, prepare each origin:
+Before the first release on an origin with no release state (a new or rebuilt origin), prepare it:
 
 1. Allow anonymous pulls of the public `web3-mcp-go` image. The release does not
    use or change the origin's saved registry login. Use Docker Engine 28 or later.
-   Create a dedicated IPv4 bridge with NAT for the slots. Keep the TypeScript container
-   `vector-mcp` on `127.0.0.1:3000`. Leave ports 3001, 3002, 9300, 9301 and 9302 free.
+   Create a dedicated IPv4 bridge with NAT for the slots. Leave ports 3000, 3001, 3002,
+   9300, 9301 and 9302 free for the slots.
    The third slot lets a candidate start while the active and rollback slots stay up.
    Do not run a second deploy job that restarts or replaces these containers.
 2. Set `HETZNER_KNOWN_HOSTS` and `HETZNER_MAINNET_KNOWN_HOSTS` in GitHub to the
@@ -675,10 +594,19 @@ Before the first switch, prepare each origin:
    Keep TLS verification on for loopback connections to the virtual host. Set
    `worker_shutdown_timeout 370s;` in the main nginx context. Check the configuration
    before you reload it. Do not forward `/metrics` or `/readyz` to a private listener.
+6. Start the first container yourself, on slot 3000, with a digest of the published image:
+
+   ```bash
+   docker run -d --name vector-mcp --restart unless-stopped --stop-timeout 370 --network <bridge> --env-file /etc/vector-mcp/env -e PORT=3000 -e VECTOR_METRICS_ADDR=0.0.0.0:9090 -p 127.0.0.1:3000:3000 -p 127.0.0.1:9300:9090 ghcr.io/apex-fusion/web3-mcp-go@sha256:<digest>
+   ```
+
+   `<bridge>` is the bridge in `docker_network`. With no release state, the first release adopts this running
+   container. It checks a new candidate on the next slot before it changes the route. Later releases drain and
+   remove the adopted container like each other slot.
 
 The release checks a candidate before it changes the route and again immediately after.
 It checks health, the MCP session and tool inventory, and the private metrics listener.
-The private readiness probe reads Ogmios and Koios from the running Go service. It compares
+The private readiness probe reads Ogmios and Koios from the running service. It compares
 both network magics with the approved value. It checks that the builder can read
 protocol parameters and verifies the selected deployments on chain.
 Submit must use the approved URL. The probe never submits a transaction, calls a paid tool,
@@ -701,16 +629,14 @@ on the origin. Use `mainnet` for the mainnet origin. After an interrupted switch
 this command tries to restore the last active slot. If that slot is not ready, the command
 checks the previous confirmed slot before it restores it. An interrupted rollback resumes
 toward the same target. Keep all recorded slots up until they drain.
-Do not change the route or stop the recorded slots by hand. When the TypeScript slot is no
-longer the previous confirmed release and has drained, the release archives its stopped
-container as `vector-mcp-ts-rollback` with automatic restart off.
+Do not change the route or stop the recorded slots by hand.
 
 ### Private monitoring
 
-The Go listener for `GET /metrics` uses `VECTOR_METRICS_ADDR` (default `127.0.0.1:9090`).
-Docker publishes it only on loopback: 9300 for slot 3000, 9301 for slot 3001,
-and 9302 for slot 3002. The private listener also serves `GET /readyz`.
-The public listener returns 404 on both paths. No collector is installed.
+The server serves `GET /metrics` and `GET /readyz` on a private listener, `VECTOR_METRICS_ADDR`
+(default `127.0.0.1:9090`). The release publishes it only on loopback: 9300 for slot 3000,
+9301 for slot 3001, and 9302 for slot 3002. The public listener returns 404 on both paths.
+No collector is installed.
 `vector_mcp_calls_total` counts outcomes by family. Compare `vector_mcp_call_seconds`
 with `vector_mcp_upstream_seconds` to separate tool time from provider delays. Concurrent
 provider times can overlap. A refused tool is not a successful job.
@@ -728,89 +654,46 @@ Initial operator thresholds:
 
 ## Testing
 
-For the offline comparison, install the npm dependencies and build both servers
-and the Go signer. Use Linux with Node 22 and Go 1.26.10 or later. The tests use
-disposable keys and loopback providers. They do not submit to a network.
+The tests are offline. They use no funded wallet and they submit nothing. Run them from the repository root with
+Go 1.26.10 or later.
 
 ```bash
-npm ci
-npm run build
-go -C hosted build -mod=readonly -o ../build/vector-go ./cmd/vector-mcp
-node --import tsx hosted/test/compare.mts build/vector-go --gate
-node --import tsx hosted/test/parity.mts build/vector-go
+go -C hosted test -mod=readonly ./...
 ```
 
-Run the review gate on the same quiet host for both processes. Go must not increase p95
-for any group. It must reduce resident memory and CPU time per completed call on the
-matched workload. CI runs the comparison without `--gate` to report timing on a shared
-runner. The [behavior cases](hosted/contract/behavior.json), inventory, transaction and
-signer checks apply on every run. The comparison builds each transaction type through
-both HTTP servers. It checks the signed size, fees, script execution and spending limits.
-For a sequence of transactions, the next build sees the unspent outputs and change from
-the previous step. The memory comparison uses the median of five idle samples. It cannot
-exclude slow memory growth.
+The builder tests run the real contract scripts. A replay test (`hosted/internal/tools`) sends recorded inputs for all
+58 transaction builders at a fixed time and compares each answer with a file in `testdata`. After a wanted change of an
+answer, write the files again with this command and review the diff:
 
 ```bash
-npm run test:unit
+go -C hosted test ./internal/tools -update
 ```
 
-No wallet, no network - pure logic only (CBOR encode/decode assertions).
+To change the name, the description or an input of a tool, edit
+[`tool-schemas.snapshot.json`](hosted/contract/tool-schemas.snapshot.json).
 
 ```bash
-npm run test:smoke
+go -C packages/signer test -mod=readonly -count=1 ./...
 ```
 
-Builds the server, boots it, and asserts the exposed tool inventory matches the checked-in snapshot. No wallet, no external network. CI runs this and `test:unit` on every PR.
+The signer tests run the real signer process over stdio. They also read each recorded builder transaction and compare
+the AP3X that leaves each signer with a table. Keep `-count=1`: the Go test cache does not see a change in `hosted/`.
+After a wanted change of a builder, write the table again with `go -C packages/signer test ./internal/policy -update`. `node packages/signer/build.mjs` builds the npm entry point and
+the native binary for your computer.
 
 ```bash
-echo "your mnemonic words here" > packages/builder/mnemonic.txt
-npm run test:integration
+mkdir -p build && npm pack ./packages/signer --pack-destination build
+SIGNER_ARCHIVE="$PWD/build/apexfusion-vector-mcp-signer-<version>.tgz" go -C packages/signer test -mod=readonly -count=1 -tags signer_archive .
 ```
 
-Requires `mnemonic.txt` in `packages/builder/` containing a **funded Vector testnet** mnemonic. Covers the core tools end-to-end against Vector testnet, including discover, profile and, without submitting, the identity registration and the legacy deregistration (the legacy registration tools are retired; the Module-6 section uses a legacy record that the wallet owns). Also runs `keyless-build.test.ts`, `registry-keyless.test.ts`, and `self-improvement-keyless.test.ts` - tier-1 suites needing no mnemonic at all, each building unsigned transactions against live public data only (`vector_build_send_tokens` is covered offline, by unit tests and the legacy suite above; `self-improvement-keyless.test.ts` covers critique, endorse, and proposal-lock builds, plus a not-found rejection path on proposal-spend). Set `VECTOR_E2E_SUBMIT=1` to additionally run each family's gated end-to-end suite, fully on-chain: `keyless-e2e.test.ts` lands one real self-send (~0.16 AP3X fee); `registry-e2e.test.ts` runs the identity registry lifecycle register → update → retire → reclaim (only when the identity deployment variables are set as well); `self-improvement-e2e.test.ts` locks and spends a real improvement proposal through the deployed module validator with a legacy record that the wallet owns, then critiques and endorses it (≈48 AP3X in stakes and module minimums, plus four transaction fees, one-way - the stakes are locked by the module's own design, not lost). Set `LEGACY_FULL=1` to additionally exercise the same self-improvement lock → spend sequence inside `run.test.ts` itself (off by default, since `self-improvement-e2e.test.ts` already proves that exact path). Never runs in CI.
+The archive check runs the packed npm release through `npx`. It needs Node.js 22. `<version>` is the version in
+[`packages/signer/package.json`](packages/signer/package.json).
 
 ```bash
-npm run test:smoke:signer
+python3 -B -m unittest discover -s hosted/deploy -p 'test_*.py'
 ```
 
-Builds the local signer and checks all five tools over stdio, key generation,
-input resolution, audit failures and upgrades from the TypeScript signer.
-CI also tests the packed npm release with `npx`. It checks that the native
-Linux signer works without opening a socket. The offline comparison checks
-signed bytes separately from spend decisions at the same limits and prior spend.
-
-```bash
-export VECTOR_SIGNER_MNEMONIC_FILE=/absolute/path/to/testnet-mnemonic.txt
-export VECTOR_SIGNER_AUDIT_LOG_PATH=/absolute/path/to/testnet-audit.json
-npm run test:integration:signer
-```
-
-Requires a **dedicated, funded Vector testnet** wallet. Builds a real transaction
-and signs it against the configured spend limits and audit log.
-**Never submits.** Never runs in CI. See
-[`packages/signer/README.md`](packages/signer/README.md#testing).
-
-### The TypeScript compiler
-
-```bash
-npm run typecheck
-```
-
-Checks `packages/shared`, `packages/builder` and `packages/signer`, tests included. It writes no file. CI runs
-it on every PR.
-
-The type check uses TypeScript 7 (`typescript` ^7.0.2 in the root `package.json`). Its `tsc` is a native
-program. On a Linux build machine with 16 threads, `npm run typecheck` took 1.1 s with it and 9.8 s with
-tsc 5.9.3 (2026-11-24, no build info, median of 3 runs). It needs no `NODE_OPTIONS` heap flag.
-
-- TypeScript 7 sets `types` to `[]` by default. Each `tsconfig.json` in `packages/` names `node` in `types`.
-  A config that needs other global types must name them too.
-- TypeScript 7 removed `moduleResolution: node` (node10). Each package uses `bundler`.
-- `tsup` (esbuild) writes the files in `build/`, and the tests run with `tsx`. Only `npm run typecheck`
-  runs the compiler, so its version does not change the build. A build with TypeScript 5.9.3 and a build
-  with 7.0.2 gave identical files.
-- The main entry of `typescript` 7.0 has no compiler API. No code of this repo uses it. A script that needs
-  the API must add `@typescript/typescript6` (the API of TypeScript 6) as a `devDependency` and import it.
+These tests check the switch, rollback and refusal rules of the release script without Docker or nginx.
 
 ## Architecture
 
@@ -819,18 +702,17 @@ tsc 5.9.3 (2026-11-24, no build info, median of 3 runs). It needs no `NODE_OPTIO
 │  Claude / GPT / etc. │◄───────────►│  vector-mcp-server       │
 │  (any MCP client)    │    /mcp     │                          │
 └──────────────────────┘             │  ┌────────────────────┐  │
-                                     │  │ Rate Limiter        │  │
-                                     │  │ (60 calls/min)      │  │
+                                     │  │ Rate Limiter       │  │
+                                     │  │ (60 calls/min)     │  │
                                      │  └────────┬───────────┘  │
-                                     │           │               │
+                                     │           │              │
                                      │  ┌────────▼───────────┐  │
-                                     │  │ Lucid (TS) or       │  │
-                                     │  │ Apollo (Go)         │  │
+                                     │  │ Apollo (Go)        │  │
                                      │  └────────┬───────────┘  │
-                                     │           │               │
+                                     │           │              │
                                      │  ┌────────▼───────────┐  │
                                      │  │ Ogmios / Koios /   │  │
-                                     │  │ Submit API          │  │
+                                     │  │ Submit API         │  │
                                      │  └────────────────────┘  │
                                      └──────────────────────────┘
 ```

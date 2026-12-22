@@ -2,6 +2,11 @@
 
 **Status:** approved · **Date:** 2026-07-27
 
+> **Status note (December 2026).** The builder and the signer moved to Go (pull requests
+> [48](https://github.com/Apex-Fusion/mcp-server/pull/48) and [51](https://github.com/Apex-Fusion/mcp-server/pull/51)).
+> After that, the TypeScript code left the repository. It stays in git history; the last commit with it is `24826aa`.
+> The custody rules of this record still apply.
+
 Why the Vector MCP server is moving from seed-phrase-as-a-parameter to a keyless
 hosted builder plus a local signer, and the PR sequence that gets us there.
 

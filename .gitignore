@@ -3,7 +3,6 @@ node_modules/
 
 # Build output
 build/
-dist/
 
 # Environment variables
 .env
@@ -44,7 +43,3 @@ vector-signer-audit-log.json.lock
 vector-signer-audit-log.json.watermark
 *.signer-audit.tmp
 .signer-audit-*.tmp
-
-# Incremental typecheck cache (npm run typecheck uses --incremental)
-*.tsbuildinfo
-
