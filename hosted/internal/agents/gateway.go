@@ -85,7 +85,7 @@ func ResolveDID(ctx context.Context, did string, opts ResolutionOptions) (Gatewa
 		}
 	}
 
-	// The gateway reader in the TypeScript builder decodes UTF-8 and drops a BOM.
+	// The gateway can put a BOM before the JSON.
 	raw = bytes.TrimPrefix(raw, []byte("\ufeff"))
 	var value any
 	if err := json.Unmarshal(raw, &value); err != nil {

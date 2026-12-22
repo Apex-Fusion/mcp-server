@@ -12,7 +12,7 @@ import (
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
 )
 
-// The always-succeeds V2 script from build-contracts.test.ts, and the hash
+// An always-succeeds V2 script, and the hash
 // of the script version byte followed by the single-encoded script.
 const (
 	fixtureScriptCBOR = "49480100002221200101"

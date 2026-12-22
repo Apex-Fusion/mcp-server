@@ -1,0 +1,26 @@
+# Module-1 Claim Withdrawal Built (Unsigned, Not Submitted)
+
+**Claim:** 636c6d5f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f of did:vector:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc#0 is spent and the claim token is burned
+**Payout:** e204f24f05d201296baed723c14262e4f40d9bcf3ad3b4173249caec23b75f53#0, 50.000000 AP3X to your wallet (exactly the stake)
+**Challenge window:** 240 min, from 2026-12-22T07:33:45.000Z; it ended at 2026-12-22T11:33:45.000Z
+**Valid:** 2026-12-22T12:32:55.000Z to 2026-12-22T13:03:55.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.312215 AP3X
+
+**Required signers** (1):
+
+| key hash | signs as |
+|---|---|
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | claimer (the claimer credential of the claim); wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ac0082825820a264eec9e1150e5ef1854a8ddd569be28b332319a3035066794ca6eca04d8a1401825820cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000182a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a02faf080a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a76702bf6021a0004c397031a02789d5b081a0278961709a1581c53f6fc36219a3bc3c8af33c830480cff65aadb51baabb0bf485b4523a15820636c6d5f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f200b582047595ce7484e0dbf0d18d39f0d4237c45cdd375c7ac9a725c5bb81a83db1e9800dd9010281825820f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2010ed9010281581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e0f01111a004c4b4012d9010283825820a5ad79d3ded0804241649242f03ab5aa22792361d625391ba5d42a58fec083350082582072e417cad239afc47626574246ee3a15dd2cddd8bc648f0a21fa290299dc89410082582072e417cad239afc47626574246ee3a15dd2cddd8bc648f0a21fa290299dc894101a105a282000182d87a80821a000351001a047a695a82010082d87a80821990a91a0097b590f5f6
+```
+
+The transaction is valid only after the challenge window, which has ended. Submit it before the end of its validity.
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"challenge_deadline":1797939225000,"challenge_window_ms":14400000,"claim_input":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc#0","claim_token":"636c6d5f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f","claimer_did":"did:vector:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1","fee":"312215","payout_utxo":"e204f24f05d201296baed723c14262e4f40d9bcf3ad3b4173249caec23b75f53#0","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["claimer (the claimer credential of the claim)","wallet (inputs, fee and collateral)"]}],"stake_lovelace":"50000000","submitted_at":1797924825000,"tx_hash":"e204f24f05d201296baed723c14262e4f40d9bcf3ad3b4173249caec23b75f53","valid_from":1797942775000,"valid_to":1797944635000}
+```

@@ -1,0 +1,18 @@
+# Unsigned Transaction Built (Not Submitted)
+
+**Tx Hash:** 9de561f6ff16343b8bebb66a065e83bd8ce390f6db901099c954ba82c3ddfb70
+**Fee:** 0.173488 AP3X
+**Outputs:** 1
+**Total AP3X:** 3.000000 AP3X
+**Required signers:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` (wallet (inputs and fee))
+
+**Unsigned TX CBOR:**
+```
+84a50081825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c3202018282581d71ab1aad52c4774e5da9f2c0fa1a4d07220a0bdd57ee3dce9be860dac6821a002dc6c0a1581c11111111111111111111111111111111111111111111111111111111a14954657374546f6b656e11a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e01821a00682a10a1581c11111111111111111111111111111111111111111111111111111111a14954657374546f6b656e1901e3021a0002a5b00758206643ef4fa018b86e5386d34c0e678c15df2b8d365c21afdb091927666b9b26070f01a0f5a11902a2a1636d7367816d67726f7570207061796d656e74
+```
+
+Use vector_dry_run with this CBOR to simulate it, sign it locally with vector_signer_sign, broadcast with vector_submit_transaction, then confirm with vector_await_transaction { txHash }.
+
+```json
+{"tx_hash":"9de561f6ff16343b8bebb66a065e83bd8ce390f6db901099c954ba82c3ddfb70","fee":"173488","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs and fee)"]}]}
+```

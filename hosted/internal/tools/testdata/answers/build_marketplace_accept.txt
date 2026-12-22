@@ -1,0 +1,19 @@
+# Unsigned Accept Built (Not Submitted)
+
+**Escrow:** `e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1#0`
+**Agent:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae (the escrow names it; its receipt must name it too)
+**Supplier receives:** 3.000000 at supplier key `008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079`
+**Your bond back:** 1.500000 to the escrow's refund address addr1w8lce2wwj4yfuj7mw8rd2q9yvf7dewksnpcess9mfp9r02c45679r
+**Estimated fee:** 0.500000
+**Required signers:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` (buyer; wallet (inputs, fee and collateral))
+
+**Unsigned TX CBOR:**
+```
+84ab008282582038cae8545245dfc018e219149a29a0285a78db9fca5cc56872d50929d7612cfe01825820e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3000183a200581d61008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079011a002dc6c0a300581d71ff8ca9ce95489e4bdb71c6d500a4627cdcbad098719840bb484a37ab011a0016e360028201d8185829d87a9fd8799f581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716ed87a80ffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b560d35021a0007a120031a02789865081a027896130b5820e60eaba289bd6618e9ba7d80687eb32207115efc707bb517f738c2428ea716cb0dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e0f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e004a105a182000182d87b80821a0003ba811a05aa50b1f5f6
+```
+
+Sign it locally with vector_signer_sign { txCbor }, broadcast with vector_submit_transaction { signedTxCbor }, then confirm with vector_await_transaction { txHash }.
+
+```json
+{"escrow_ref":"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1#0","layout":"identity","agent_did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","tx_hash":"172afd39bf736f0b941bc550eb7a32d0afa684bcd2aa496074549bce563c70a6","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["buyer","wallet (inputs, fee and collateral)"]}],"supplier_pkh":"008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079","supplier_lovelace":"3000000","buyer_lovelace":"1500000","buyer_address":"addr1w8lce2wwj4yfuj7mw8rd2q9yvf7dewksnpcess9mfp9r02c45679r","seconds_left":533}
+```

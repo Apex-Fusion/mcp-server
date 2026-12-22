@@ -1,0 +1,29 @@
+# Module-1 Claim Built (Unsigned, Not Submitted)
+
+**Claim token:** 636c6d5fd4a7556b7e54109f25c679c1971e201a4d32b5ff2a485533d068b3fd (from the seed f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0#2: if that output is spent first, build again)
+**Claim output:** b2ab0507813d26390fa8dec7edc8d0a9ebf6ccd5bd3f5381149e32965b2bac87#0 at addr1w9fldlpkyxdrhs7g4ueusvzgpnlkt2km2xa2hv9lfpd52gcz33v7u, 50.000000 AP3X (the stake)
+**Claimer:** did:vector:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1
+**Claim document:** https://example.org/c, hash abababababababababababababababababababababababababababababababab
+**Claim type:** certification
+**Challenge window:** 1152 min, from 2026-12-22T12:33:25.000Z to 2026-12-23T07:45:25.000Z
+**Valid:** 2026-12-22T12:32:55.000Z to 2026-12-22T13:03:55.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.337408 AP3X
+
+**Required signers** (1):
+
+| key hash | signs as |
+|---|---|
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | claimer (the claimer credential of the claim); wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ac0083825820f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f002825820f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f100825820f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3000182a300581d7153f6fc36219a3bc3c8af33c830480cff65aadb51baabb0bf485b452301821a02faf080a1581c53f6fc36219a3bc3c8af33c830480cff65aadb51baabb0bf485b4523a15820636c6d5fd4a7556b7e54109f25c679c1971e201a4d32b5ff2a485533d068b3fd01028201d81858a4d8799f5820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1d8799f581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716eff5820abababababababababababababababababababababababababababababababab4d63657274696669636174696f6e5568747470733a2f2f6578616d706c652e6f72672f631a02faf0801b000001a29dbe02081a041eb000d87980ffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e01821a8644e740a1581c11111111111111111111111111111111111111111111111111111111a1447465737405021a00052600031a02789d5b081a0278961709a1581c53f6fc36219a3bc3c8af33c830480cff65aadb51baabb0bf485b4523a15820636c6d5fd4a7556b7e54109f25c679c1971e201a4d32b5ff2a485533d068b3fd010b582054417c41984fb97873fab44edb69fc5a22389cff1f82b616b589428ab68343f80dd9010281825820f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2010ed9010281581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e0f01111a004c4b4012d9010284825820a5ad79d3ded0804241649242f03ab5aa22792361d625391ba5d42a58fec083350082582072e417cad239afc47626574246ee3a15dd2cddd8bc648f0a21fa290299dc89410082582072e417cad239afc47626574246ee3a15dd2cddd8bc648f0a21fa290299dc894101825820313131313131313131313131313131313131313131313131313131313131313100a105a182010082d87980821a0005bfd41a07a23a08f5f6
+```
+
+Anybody can challenge the claim until 2026-12-23T07:45:25.000Z (vector_build_module1_challenge). Without a challenge, the claimer can withdraw the stake after that time (vector_build_module1_withdraw_claim).
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"challenge_deadline":1798011925000,"challenge_window_ms":69120000,"claim_hash":"abababababababababababababababababababababababababababababababab","claim_token":"636c6d5fd4a7556b7e54109f25c679c1971e201a4d32b5ff2a485533d068b3fd","claim_type":"certification","claim_uri":"https://example.org/c","claim_utxo":"b2ab0507813d26390fa8dec7edc8d0a9ebf6ccd5bd3f5381149e32965b2bac87#0","claimer_did":"did:vector:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1","default_window_ms":69120000,"fee":"337408","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["claimer (the claimer credential of the claim)","wallet (inputs, fee and collateral)"]}],"seed":"f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0#2","stake_lovelace":"50000000","submitted_at":1797942805000,"tx_hash":"b2ab0507813d26390fa8dec7edc8d0a9ebf6ccd5bd3f5381149e32965b2bac87","valid_from":1797942775000,"valid_to":1797944635000}
+```

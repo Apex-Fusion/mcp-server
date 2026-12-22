@@ -1,0 +1,32 @@
+# Reputation Stake Opening Built (Unsigned, Not Submitted)
+
+**Step:** 1 of 2, the opening output (step 2 is vector_build_reputation_stake)
+**Opening ref (after submit):** `97cff88010025d7a81b133a629862050ff2c308e5392cb11b64839d317390ef3#0`
+**Agent:** `did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3`
+**Owner key:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e`
+**Capabilities:** `demo.text.stats.v1`, `demo.text.summary.v1`
+**Locked:** 2.000000 AP3X at the reputation address. Only step 2 can spend it; when step 2 never runs, it stays locked
+**Collateral kept aside:** yes
+**Stake for step 2:** 12.000000 AP3X (the wallet was checked for this amount)
+**Step 2 needs:** the controller key of the agent and the owner key to sign, and the record to be Active over its window
+**Valid:** 2026-12-22T12:32:55.000Z to 2026-12-22T13:03:55.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.175378 AP3X
+
+**Required signers** (1):
+
+| key hash | signs as |
+|---|---|
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84a60081825820f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1000182a300581d71fad945ab20f61a58fbdf6a33a8f491899b7dd4167fb64200bc060424011a001e8480028201d81858a9d8799f5820a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3d8799f581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716eff1a001e84809f5264656d6f2e746578742e73746174732e76315464656d6f2e746578742e73756d6d6172792e7631ff1b000001a29dbe77380080d8799f5820000000000000000000000000000000000000000000000000000000000000000000ffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a7714626e021a0002ad12031a02789d5b081a027896170f01a0f5f6
+```
+
+Once it confirms, call vector_build_reputation_stake with opening_ref `97cff88010025d7a81b133a629862050ff2c308e5392cb11b64839d317390ef3#0`, the same did and capabilities, owner_key_hash `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` and amount 12.
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"capabilities":["demo.text.stats.v1","demo.text.summary.v1"],"collateral_kept":true,"did":"did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3","fee":"175378","lovelace":"2000000","opening_ref":"97cff88010025d7a81b133a629862050ff2c308e5392cb11b64839d317390ef3#0","other_openings":[],"other_openings_more":0,"owner_key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"step_2":{"amount":12,"capabilities":["demo.text.stats.v1","demo.text.summary.v1"],"did":"did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3","opening_ref":"97cff88010025d7a81b133a629862050ff2c308e5392cb11b64839d317390ef3#0","owner_key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e"},"tx_hash":"97cff88010025d7a81b133a629862050ff2c308e5392cb11b64839d317390ef3","valid_from":1797942775000,"valid_to":1797944635000}
+```

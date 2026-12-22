@@ -1,0 +1,24 @@
+# Escrow Release Built (Unsigned, Not Submitted)
+
+**Escrow:** `e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1#0` (identity layout)
+**Agent:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+**Supplier receives:** 4.000000 AP3X (payment + both bonds) at addr1v8pqzfpev7g0s2kt03sr254zkg4p9hy06r0gnxuvm3k8zms0k4ax2, and whatever else the escrow holds as change
+**Valid:** 2026-12-22T12:32:51.000Z to 2026-12-22T13:03:51.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.500000 AP3X
+
+**Required signers** (1):
+
+| key hash | signs as |
+|---|---|
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | supplier; wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab008282582038cae8545245dfc018e219149a29a0285a78db9fca5cc56872d50929d7612cfe01825820e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3000182a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a003d0900a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b5dae55021a0007a120031a02789d57081a027896130b5820fe454477d4b204cc5f751ad5e497433ff93be4537d4f2a18486b53b4b776020b0dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e0f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e004a105a182000182d87d80821a0003211b1a0479910ff5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"agent_did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","escrow_ref":"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1#0","fee":"500000","layout":"identity","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["supplier","wallet (inputs, fee and collateral)"]}],"supplier_lovelace":"4000000","tx_hash":"8ad83fec35ff9b77d782517af4c479f2735eafcd13d1721c508968df6175a38c","valid_from":1797942771000,"valid_to":1797944631000}
+```

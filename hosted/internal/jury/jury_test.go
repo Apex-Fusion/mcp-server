@@ -218,7 +218,7 @@ func TestJuryBuildsWithReferenceScript(t *testing.T) {
 	if err := os.WriteFile(source, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := loadJuryConfig(t.Context(), node, jurySources{Module1: "../../../packages/builder/test/fixtures/module1-mainnet-manifest.json", Juries: []string{source}}, m1.IdentityHash)
+	cfg, err := loadJuryConfig(t.Context(), node, jurySources{Module1: "testdata/module1-mainnet-manifest.json", Juries: []string{source}}, m1.IdentityHash)
 	if err != nil || cfg.Juries[0].Hash != jury.Hash {
 		t.Fatalf("Can't verify the deployment against its references: %v", err)
 	}

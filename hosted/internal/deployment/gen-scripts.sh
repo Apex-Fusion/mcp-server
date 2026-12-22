@@ -1,5 +1,6 @@
 #!/bin/sh
-# Extract the unapplied scripts from the same pinned blueprint as the TypeScript builder.
+# Extract the unapplied scripts from the pinned blueprint: agents-marketplace
+# contracts/identity-marketplace/plutus.json at commit 1643583.
 set -eu
 cd "$(dirname "$0")"
 
@@ -27,5 +28,5 @@ scripts=$(jq -eS '
       if .value.params != $params[.key] then error("unexpected parameters for \(.key)")
       else .value = .value.compiledCode end
     )
-' ../../../packages/builder/test/fixtures/identity-marketplace.plutus.json)
+' identity-marketplace.plutus.json)
 printf '%s\n' "$scripts" > identity-scripts.json

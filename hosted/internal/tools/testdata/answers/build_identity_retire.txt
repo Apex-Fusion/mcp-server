@@ -1,0 +1,31 @@
+# Retirement Built (Unsigned, Not Submitted)
+
+**DID:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+**Action:** Retire: the controller retires the record for good; successor did:vector:dededededededededededededededededededededededededededededededede; the record becomes a tombstone that keeps only the ledger minimum
+**Record output:** #0 at addr1wxtuk36rvuxf0qwc6hxheez8f38l2rfn5d3vdr3e4fycwtcujhrtg, 1.711070 AP3X
+**Retired at:** 2026-12-22T12:32:51.000Z
+**Successor:** did:vector:dededededededededededededededededededededededededededededededede
+**Returned to the wallet:** 8.288930 AP3X
+**Valid:** 2026-12-22T12:32:51.000Z to 2026-12-22T13:03:51.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.462988 AP3X
+
+**Required signers** (3):
+
+| key hash | signs as |
+|---|---|
+| `541c28613c1c9a51981236edca8fecdee61e7e48a2b79957009e8409` | controller |
+| `0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06` | controller of the successor did:vector:dededededededededededededededededededededededededededededededede |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab008182582036b80bc240aaef7a1045422b8e57956ce6df7a8fe8a0660216ac099f80924051000182a300581d7197cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872f01821a001a1bdea1581c97cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872fa15820aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae01028201d818587bd8799f58208a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f17808000d87a80d87980034a54657374204167656e74404040801b000001a144955600d87c9f1b000001a29dbd7d38d8799f5820dedededededededededededededededededededededededededededededededeffffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a00776a16021a0007108c031a02789d57081a027896130b582093f4f4f1e22b140485bf19d6c45b2345b1271b0f58d4f2928b9c3461c9690ce30dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010282581c541c28613c1c9a51981236edca8fecdee61e7e48a2b79957009e8409581c0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb060f01111a004c4b4012d9010282825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e000825820050505050505050505050505050505050505050505050505050505050505050500a105a182000082d87e80821a000b4bc61a0f11fc9cf5f6
+```
+
+A retirement is final: the record cannot become live again.
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"action":"Retire","at":1797942771000,"did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","fee":"462988","id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","record_lovelace":"1711070","record_output_index":0,"required_signers":[{"key_hash":"541c28613c1c9a51981236edca8fecdee61e7e48a2b79957009e8409","roles":["controller"]},{"key_hash":"0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06","roles":["controller of the successor did:vector:dededededededededededededededededededededededededededededededede"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"returned_lovelace":"8288930","status":"Retired","successor":"did:vector:dededededededededededededededededededededededededededededededede","tx_hash":"81c4a178ffabff340729a3b59987e0fec88512cd14422fae7e6e048e296aba30","valid_from":1797942771000,"valid_to":1797944631000}
+```

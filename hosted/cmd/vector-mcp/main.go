@@ -13,20 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/agents"
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/attestation"
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/cosign"
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/delegation"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/deployment"
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/governance"
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/history"
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/identitybuild"
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/jury"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/marketplace"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/provider"
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/reputation"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/server"
-	"github.com/Apex-Fusion/mcp-server/hosted/internal/vault"
+	"github.com/Apex-Fusion/mcp-server/hosted/internal/tools"
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/wallet"
 )
 
@@ -64,35 +55,11 @@ func serve() error {
 		return err
 	}
 	defer client.Close()
-	tools := map[string]server.Handler{
-		"vector_get_utxos": wallet.ListUTxOs(client),
-	}
-	wallet.RegisterBuilds(tools, client, d)
-	wallet.RegisterOps(tools, client, d)
-	agents.Register(tools, client, d)
-	history.Register(tools, client, d)
-	identitybuild.Register(tools, client, d)
-	attestation.Register(tools, client, d)
-	delegation.Register(tools, client, d)
-	cosign.Register(tools, client, d)
-	vault.Register(tools, client, d)
-	marketplace.RegisterReads(tools, client, d)
-	marketplace.RegisterAdverts(tools, client, d)
-	marketplace.RegisterPost(tools, client, d)
-	marketplace.RegisterSpends(tools, client, d)
-	marketplace.RegisterJobs(tools, client, d)
-	reputation.Register(tools, client, d)
-	if err := governance.Register(tools, client, d); err != nil {
+	handlers, err := tools.Load(client, d)
+	if err != nil {
 		return err
 	}
-	if err := jury.Register(tools, client, d); err != nil {
-		return err
-	}
-	jury.RegisterModule(tools, client, d)
-	if len(tools) != 87 {
-		return fmt.Errorf("incomplete tool set: registered %d of 87", len(tools))
-	}
-	h, err := server.New(os.LookupEnv, tools, map[string]server.QueuePolicy{
+	h, err := server.New(os.LookupEnv, handlers, map[string]server.QueuePolicy{
 		"vector_await_transaction":    wallet.ConfirmationQueue,
 		"vector_marketplace_send_job": marketplace.SendQueue,
 	})
@@ -120,7 +87,7 @@ func serve() error {
 	done := make(chan error, 2)
 	go func() { done <- metrics.Serve(private) }()
 	go func() { done <- srv.Serve(listener) }()
-	slog.Info(fmt.Sprintf("Vector MCP Server listening on port %d", listener.Addr().(*net.TCPAddr).Port), "tools", len(tools), "ogmios_pool_size", poolSize)
+	slog.Info(fmt.Sprintf("Vector MCP Server listening on port %d", listener.Addr().(*net.TCPAddr).Port), "tools", len(handlers), "ogmios_pool_size", poolSize)
 	select {
 	case err := <-done:
 		if !errors.Is(err, http.ErrServerClosed) {

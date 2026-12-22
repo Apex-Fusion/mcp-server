@@ -1,0 +1,8 @@
+# Dry Run Result
+
+Valid: Yes
+Estimated Fee: 0.173488 AP3X (173488 lovelace)
+
+
+
+No transaction was submitted to the network.

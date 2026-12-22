@@ -15,7 +15,7 @@ func TestLoadMatchesPinnedDeployment(t *testing.T) {
 			name: "aiken-cli",
 			root: "\ufeff  " + strings.Repeat("A1", 32) + "\n",
 			seed: strings.Repeat("5D", 32) + "#2",
-			// aiken v1.1.21 blueprint apply and hash, as pinned by identity-scripts.test.ts.
+			// aiken v1.1.21 blueprint apply and hash.
 			hashes: [8]string{
 				"288fea77a0f674c6080aadd8ed3ca42cd5a920bf1f00c0d3e63306e4",
 				"a22bb45073479e4187abc4a317d12186ab161eb5934b5d51a19608e8",
@@ -31,7 +31,7 @@ func TestLoadMatchesPinnedDeployment(t *testing.T) {
 			name: "published-mainnet",
 			root: "e4b6b17ce4a8f83aa17d3181ea140d2bd76c0cfa8a7c44ad69543800b4a0df01",
 			seed: "6c9856c70b1101f1a4e9ceb373188608013416eff48c51f5bb62706a65d41a2a#0",
-			// The published values in ledger-read-world.ts and ledger-read-mainnet.json.
+			// The published values of the mainnet deployment.
 			hashes: [8]string{
 				2: "d958b823faaa76977d0a07bd9622e87d8e2c85f6692f7f8e8db77762",
 				3: "f07c644e042ead094cc501f443e03a8955dc1f4d0dcd5b387863e042",

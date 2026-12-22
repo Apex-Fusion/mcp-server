@@ -1,0 +1,19 @@
+# Unsigned Contract Deployment Built
+
+**Script Address:** addr1wyag3rt979nep9g2wtdwu8mr4gz6m4kjdpp5zp705km8wyspr72sc
+**Script Hash:** 3a888d65f16790950a72daee1f63aa05add6d268434107cfa5b67712
+**Script Type:** PlutusV2
+**Estimated Fee:** 0.167323 AP3X
+**Tx Hash:** 4a4d07b1d875f1d50f93d80886e940aadbbdb11ced5e63b3db930eabfa16515e
+**Required signers:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` (wallet (inputs and fee))
+
+**Unsigned TX CBOR:**
+```
+84a40081825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32000182a300581d713a888d65f16790950a72daee1f63aa05add6d268434107cfa5b67712011a001e8480028201d81843d87980a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b79b7e5021a00028d9b0f01a0f5f6
+```
+
+Sign locally with vector_signer_sign, broadcast with vector_submit_transaction, then confirm with vector_await_transaction { txHash }. Once confirmed, use vector_build_interact_contract to interact with the deployed contract.
+
+```json
+{"script_address":"addr1wyag3rt979nep9g2wtdwu8mr4gz6m4kjdpp5zp705km8wyspr72sc","script_hash":"3a888d65f16790950a72daee1f63aa05add6d268434107cfa5b67712","script_type":"PlutusV2","tx_hash":"4a4d07b1d875f1d50f93d80886e940aadbbdb11ced5e63b3db930eabfa16515e","fee":"167323","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs and fee)"]}]}
+```

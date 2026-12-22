@@ -27,7 +27,7 @@ const (
 )
 
 func TestResolveLegacyEscrowChain(t *testing.T) {
-	open := escrowPublicHex(t, "marketplace.fixture.ts", "ESCROW_OPEN_DATUM_HEX")
+	open := escrowPublicHex(t, "escrowOpenDatum")
 	submitted := escrowFixtureDatum(t, open, escrowSubmitted, nil, nil)
 	claim := strings.Repeat("c1", 32)
 	submit := strings.Repeat("ee", 32)
@@ -102,7 +102,7 @@ func TestResolveLegacyEscrowChain(t *testing.T) {
 }
 
 func TestResolveEscrowNodeFailure(t *testing.T) {
-	open := escrowPublicHex(t, "marketplace.fixture.ts", "ESCROW_OPEN_DATUM_HEX")
+	open := escrowPublicHex(t, "escrowOpenDatum")
 	world := escrowFixtureWorld{root: escrowFixtureRow(fixturePostTx, fixtureLegacyAddress, open, false)}
 	c := world.client()
 	c.HTTP.Transport = escrowFixtureRoundTrip(func(req *http.Request) (*http.Response, error) {
@@ -121,7 +121,7 @@ func TestResolveEscrowNodeFailure(t *testing.T) {
 }
 
 func TestResolveIdentityRefund(t *testing.T) {
-	open := escrowPublicHex(t, "marketplace.fixture.ts", "ESCROW_OPEN_DATUM_HEX")
+	open := escrowPublicHex(t, "escrowOpenDatum")
 	// The published escrow credential in ledger-read-mainnet.json. These
 	// tests use only its address. The escrow datum is a variant of the TS fixture.
 	const identityHash = "bdd86d9ac1e6f2ef6bcf81c14522f86ada1b438ca7ae0c90c8459deb"
@@ -187,7 +187,7 @@ func TestResolveIdentityRefund(t *testing.T) {
 }
 
 func TestEscrowReferenceRejectsWrongScript(t *testing.T) {
-	legacy := escrowPublicHex(t, "escrow-script.fixture.ts", "ESCROW_SCRIPT_CBOR")
+	legacy := escrowPublicHex(t, "escrowScript")
 	other := bytes.Clone(legacy)
 	other[len(other)-1] ^= 1
 	ref, _ := parseEscrowRef(legacyEscrowReference)
@@ -217,16 +217,17 @@ func TestEscrowReferenceRejectsWrongScript(t *testing.T) {
 	}
 }
 
-func escrowPublicHex(t *testing.T, file, name string) []byte {
+func escrowPublicHex(t *testing.T, name string) []byte {
 	t.Helper()
-	source, err := os.ReadFile("../../../packages/builder/test/fixtures/" + file)
+	source, err := os.ReadFile("testdata/legacy-mainnet.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, decl, _ := strings.Cut(string(source), "export const "+name+" =")
-	_, quoted, _ := strings.Cut(decl, "'")
-	value, _, _ := strings.Cut(quoted, "'")
-	b, err := hex.DecodeString(value)
+	var fixture map[string]string
+	if err := json.Unmarshal(source, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	b, err := hex.DecodeString(fixture[name])
 	if err != nil || len(b) == 0 {
 		t.Fatalf("Invalid public fixture %s: %v", name, err)
 	}

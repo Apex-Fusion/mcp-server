@@ -1,0 +1,24 @@
+# RefundRevoked Built (Unsigned, Not Submitted)
+
+**Escrow:** `e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1#0`
+**Agent:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae (record Revoked, read as a reference input)
+**Refund:** 4.600000 AP3X: everything the escrow holds, to addr1vylasu4y34ccwt8hv55tkswa9fthtck9xtppvc4y03kwhaqkhauxm
+**Valid:** 2026-12-22T12:32:51.000Z to 2026-12-22T13:03:51.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.500000 AP3X
+
+**Required signers** (1):
+
+| key hash | signs as |
+|---|---|
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84aa008282582038cae8545245dfc018e219149a29a0285a78db9fca5cc56872d50929d7612cfe01825820e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3000182a200581d613fd872a48d71872cf76528bb41dd2a5775e2c532c21662a47c6cebf4011a004630c0a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b548695021a0007a120031a02789d57081a027896130b582052bd2b78cb6f43d196af1a617936b9a8bf5ff8c9d26e3dec5d182bd75b03304f0dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010f01111a004c4b4012d9010282825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e004825820040404040404040404040404040404040404040404040404040404040404040400a105a182000182d87e80821a00049da71a0646fea9f5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"agent_did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","buyer_address":"addr1vylasu4y34ccwt8hv55tkswa9fthtck9xtppvc4y03kwhaqkhauxm","buyer_lovelace":"4600000","escrow_ref":"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1#0","fee":"500000","record_status":"Revoked","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"tx_hash":"8199edbefe05edcc584f2f4a8961e626b64c43b0886b7378294c418a677f14e8","valid_from":1797942771000,"valid_to":1797944631000}
+```

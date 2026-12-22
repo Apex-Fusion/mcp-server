@@ -168,7 +168,7 @@ func fixtureGovernance(t *testing.T) *govFixture {
 
 func fixtureGovernanceParameters(t *testing.T) map[string]any {
 	t.Helper()
-	raw, err := os.ReadFile("../../../packages/builder/test/fixtures/protocol-params.fixture.json")
+	raw, err := os.ReadFile("../testdata/protocol-params.json")
 	if err != nil {
 		t.Fatal(err)
 	}

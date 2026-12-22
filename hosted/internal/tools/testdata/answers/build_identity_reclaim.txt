@@ -1,0 +1,26 @@
+# Reclaim Built (Unsigned, Not Submitted)
+
+**DID:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+**Action:** Reclaim: the controller takes back the AP3X of the tombstone above the ledger minimum; the tombstone stays
+**Record output:** #0 at addr1wxtuk36rvuxf0qwc6hxheez8f38l2rfn5d3vdr3e4fycwtcujhrtg, 1.917950 AP3X
+**Returned to the wallet:** 8.082050 AP3X (the tombstone keeps the ledger minimum of 1.917950 AP3X)
+**Valid:** 2026-12-22T12:32:50.000Z to 2026-12-22T13:03:50.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.433053 AP3X
+
+**Required signers** (2):
+
+| key hash | signs as |
+|---|---|
+| `8b218424ad74df25d35c2ea8e094a4c5c5aeb2cbb442419331569313` | controller |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab00818258204b3c8d0017de91ac1a080e74cecb20b2b5258d030f868a90f79d6245c21f7665000182a300581d7197cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872f01821a001d43fea1581c97cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872fa15820aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae01028201d81858abd8799f5820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c808000d87a80d87980044a54657374204167656e74404040801b000001a144955600d87b9fd8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799ff011b000001a29dbd7950d8799f1b000001a29897f5a6ffd8799f5820dedededededededededededededededededededededededededededededededeffffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a0074b6e5021a00069b9d031a02789d56081a027896120b582019630d93b1eea8450703c6cf96e42cc0009110c43ba5f4e558aef0bad9a2c0ce0dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581c8b218424ad74df25d35c2ea8e094a4c5c5aeb2cbb4424193315693130f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e000a105a182000082d87f80821a0006b0a21a09261d53f5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"action":"Reclaim","did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","fee":"433053","id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","record_lovelace":"1917950","record_output_index":0,"required_signers":[{"key_hash":"8b218424ad74df25d35c2ea8e094a4c5c5aeb2cbb442419331569313","roles":["controller"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"returned_lovelace":"8082050","tx_hash":"f8d48f6cc02eeb92809af14680dcc5ec3f9de57c60c53db2f6751115493c49a2","valid_from":1797942770000,"valid_to":1797944630000}
+```

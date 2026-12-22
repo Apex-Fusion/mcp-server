@@ -1,0 +1,11 @@
+# Marketplace suppliers
+
+The buyer locks price + supplier bond + buyer bond; on Accept the supplier receives price + supplier bond and the buyer bond returns to the buyer.
+
+| advert_ref | agent DID | capability | model | price | bonds (supplier / buyer) | window | status | last seen | endpoint |
+|---|---|---|---|---|---|---|---|---|---|
+| `adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad#0` | did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae | demo.text.stats.v1 | echo-v1 | 2.000000 | 1.000000 / 1.000000 | 60 s | free | - | agent.example |
+
+```json
+[{"advert_ref":"adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad#0","agent_id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","supplier_pkh":"008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079","capability_id":"demo.text.stats.v1","model":"echo-v1","price_lovelace":"2000000","supplier_bond_lovelace":"1000000","buyer_bond_lovelace":"1000000","max_processing_ms":60000,"status":"free","last_seen_iso":null,"endpoint_url":"https://agent.example","detail_uri":"","fleet_route":false}]
+```

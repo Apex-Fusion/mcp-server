@@ -1,0 +1,27 @@
+# Undelegation Built (Unsigned, Not Submitted)
+
+**Delegation:** 6ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0
+**Delegate:** did:vector:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3, delegate key 049f5171ace4a410fc97f3c5de45d19ef8ee62bfdf56658f51cae9ef
+**Signed by:** principal key, delegator of dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd (an ancestor 1 level up)
+**Released:** 2.387740 AP3X return to the wallet (less the fee)
+**Effect:** the delegation and every delegation below it become unusable at once
+**Valid:** 2026-12-22T12:32:51.000Z to 2026-12-22T13:03:51.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.321642 AP3X
+
+**Required signers** (2):
+
+| key hash | signs as |
+|---|---|
+| `b53790bd6ae20423ab9f9142204819e406898ad809d0c23d52af49c2` | principal key, delegator of dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ac0081825820f4259bc71691dd21c330b4c13ecf4e713abb9dca39004c47c77572da9df63936000181a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a001f86b2021a0004e86a031a02789d57081a0278961309a1581c1a1b120ac747d2576d9806dd48f66fee01b9b341de1cac643470849ba158206ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0200b5820cb9dcb1ae6f0e15f02a947d124a7ee228b64b663cb61147f71785e2cb0628af20dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581cb53790bd6ae20423ab9f9142204819e406898ad809d0c23d52af49c20f01111a004c4b4012d9010282825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e002825820d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d100a105a282000082d87a80821a0001171a1a0179409e82010082d87a80821a0004dd631a06193d3af5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"action":"Undelegate","authority":"principal key, delegator of dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","authority_link":1,"delegation":"6ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0","fee":"321642","released_lovelace":"2387740","required_signers":[{"key_hash":"b53790bd6ae20423ab9f9142204819e406898ad809d0c23d52af49c2","roles":["principal key, delegator of dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"tx_hash":"4f67074c5b03b472f64025fd32855d3e09fe0716476b5aee7a9f74845f5ea430","valid_from":1797942771000,"valid_to":1797944631000}
+```

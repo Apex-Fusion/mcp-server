@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-// The template's independently produced vector from
-// packages/builder/test/fixtures/template-receipt.fixture.ts.
+// A receipt that the supplier template signed, not this package.
 func TestHostedTemplateReceipt(t *testing.T) {
 	const receipt = `{"prompt_hash":"ced2ea09c099fa419ee67ddf75b8626cb345d0d556509b0c9cc09e4f4cb43b01","response_hash":"f7a29c91f05d85bf4b5e23ff04aa6c635d5260eee32d3a78094985dbd532d4d0","model":"cafe\u0301-8b","prompt_tokens":17,"completion_tokens":42,"wallclock_ms":1234,"supplier_pkh":"5742c1af8a144db8b8102085de379cf9c88927bdb39efe80e518519e","escrow_ref":"9ce83e6d4f8cbcb02e7cf88d16a178d356eee1afe77d7a2c4cb2bf9793c3e179#0"}`
 	const key = "c07e6a3c48104c8b95cb9309e6d5f437e13cdf6158e8fcb94a7ac4a53a8ad3be"

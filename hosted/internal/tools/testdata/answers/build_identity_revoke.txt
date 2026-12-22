@@ -1,0 +1,32 @@
+# Revocation Built (Unsigned, Not Submitted)
+
+**DID:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+**Action:** Revoke: the Accountable Party (key hash 8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799) at index 3 revokes the record for good (keyCompromise (1)); signatures from 2026-12-21T12:33:45.382Z on are invalid; the record becomes a tombstone
+**Record output:** #0 at addr1wxtuk36rvuxf0qwc6hxheez8f38l2rfn5d3vdr3e4fycwtcujhrtg, 10.000000 AP3X
+**Revoked by:** key hash 8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799
+**Reason:** keyCompromise (1)
+**At:** 2026-12-22T12:32:50.000Z
+**Invalid from:** 2026-12-21T12:33:45.382Z
+**Successor:** none
+**Valid:** 2026-12-22T12:32:50.000Z to 2026-12-22T13:03:50.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.457924 AP3X
+
+**Required signers** (2):
+
+| key hash | signs as |
+|---|---|
+| `8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799` | acting party 3 (Accountable) |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab008282582009f5ff940121287ea2e83ea0b72aec844f9675699913bb5cabd69dd519e90b4a0082582009f5ff940121287ea2e83ea0b72aec844f9675699913bb5cabd69dd519e90b4a010182a300581d7197cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872f01821a00989680a1581c97cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872fa15820aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae01028201d8185888d8799f5820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c808000d87a80d87980044a54657374204167656e74404040801b000001a144955600d87b9fd8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799ff011b000001a29dbd7950d8799f1b000001a29897f5a6ffd87a80ffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b6d6feb021a0006fcc4031a02789d56081a027896120b5820515f710b1fa52d22c18293c77b15ac9d18097ed3bb5ff565b2e045240a4e32910dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca0087990f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e000a105a182000082d87d9fd87a9f03ffff821a000b46de1a0f1c41c0f5f6
+```
+
+A revocation is final: the record cannot become live again.
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"action":"Revoke","at":1797942770000,"by":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","fee":"457924","id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","invalid_from":1797856425382,"reason":1,"reason_name":"keyCompromise","record_lovelace":"10000000","record_output_index":0,"required_signers":[{"key_hash":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","roles":["acting party 3 (Accountable)"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"status":"Revoked","successor":null,"tx_hash":"f7530eb244591daff362db27bf207d4d98731823e756e950dcfc16950ee58418","valid_from":1797942770000,"valid_to":1797944630000}
+```

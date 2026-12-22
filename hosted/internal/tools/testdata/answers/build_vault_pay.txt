@@ -1,0 +1,28 @@
+# Vault Payment Built (Unsigned, Not Submitted)
+
+**Escrow ref (after submit):** `7e0dc311daf8414698d95c437b3e7b89031425e3a05b90c5d62c69c002617cbc#0`
+**Agent:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae (the advert's agent)
+**Escrow:** 4.000000 AP3X = price 2.000000 + supplier bond 1.000000 + buyer bond 1.000000; refunds go back to the vault for the owner
+**Deliver by:** 2026-12-22T13:07:50.000Z
+**Vault keeps:** 96.000000 AP3X at 7e0dc311daf8414698d95c437b3e7b89031425e3a05b90c5d62c69c002617cbc#1; spent 4.000000 of 100.000000 AP3X this period (a new period starts)
+**Payload hash:** `7640bd471ad928e494f051cb5eed2f29dce05e39cc35c703d696cc63d4bc5783`
+**Valid:** 2026-12-22T12:32:50.000Z to 2026-12-22T13:03:50.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.393316 AP3X
+
+**Required signers** (2):
+
+| key hash | signs as |
+|---|---|
+| `8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799` | delegate key of delegation dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab0082825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c3200825820fafafafafafafafafafafafafafafafafafafafafafafafafafafafafafafafa000183a300581d71842c1a9ee8a9d6da7dd60319e18c2c31c78e3fd11c1e3d3ccf7db6f2011a003d0900028201d818590168d8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799581c008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079d8799f5820adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad00ff5264656d6f2e746578742e73746174732e763158202d0f6da481c49f79b1297fea6958cbeb404e102df8aa30acdf34c1a54129c6ef58207640bd471ad928e494f051cb5eed2f29dce05e39cc35c703d696cc63d4bc57831a001e84801a000f42401a000f42401b000001a29ddd84701b000001a29dbe63b0d87a80d87a80d879805820aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaed8799fd8799fd8799fd87a9f581cff8ca9ce95489e4bdb71c6d500a4627cdcbad098719840bb484a37abffd87a80ffd8799fd87a9fd8799f581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716ed87a80ffffffffffffa300581d71ff8ca9ce95489e4bdb71c6d500a4627cdcbad098719840bb484a37ab011a05b8d800028201d8185859d8799fd8799f581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716ed87a80ff5820dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd1a003d09001b000001a29dd9daf0ffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b94c99c021a00060064031a02789d56081a027896120b58208deddffeb6b16bdb31ef0420b633a1a87f049e93ebae761f895ea3fe271535870dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca0087990f01111a004c4b4012d9010283825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e003825820d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d100825820050505050505050505050505050505050505050505050505050505050505050500a105a182000182d87980821a000f159e1a147dac14f5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"agent_id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","amount_lovelace":"4000000","delegate_key":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","deliver_by":1797944870000,"did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","escrow_ref":"7e0dc311daf8414698d95c437b3e7b89031425e3a05b90c5d62c69c002617cbc#0","fee":"393316","new_period":true,"payload":"count the words","period_start":1797944630000,"prompt_hash":"7640bd471ad928e494f051cb5eed2f29dce05e39cc35c703d696cc63d4bc5783","required_signers":[{"key_hash":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","roles":["delegate key of delegation dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"spent":"4000000","tx_hash":"7e0dc311daf8414698d95c437b3e7b89031425e3a05b90c5d62c69c002617cbc","valid_from":1797942770000,"valid_to":1797944630000,"vault_lovelace":"96000000","vault_ref":"7e0dc311daf8414698d95c437b3e7b89031425e3a05b90c5d62c69c002617cbc#1"}
+```

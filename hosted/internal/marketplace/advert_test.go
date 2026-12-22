@@ -73,7 +73,7 @@ func TestAdvertLegacyFixture(t *testing.T) {
 		t.Fatalf("Post at the switch = %q, %v", text, err)
 	}
 
-	script := escrowPublicHex(t, "advert-stake-golden.fixture.ts", "ADVERT_SCRIPT_CBOR")
+	script := escrowPublicHex(t, "advertScript")
 	world.addReference(legacyAdvertReference, script)
 	world.addOutput(advertLegacyTx+"#0", legacyAdvertAddress, golden, advertLegacyDeposit)
 	world.koiosAdvert = map[string]any{
@@ -307,7 +307,7 @@ type advertFixtureWorld struct {
 
 func newAdvertFixture(t *testing.T, wallet string) *advertFixtureWorld {
 	t.Helper()
-	fixture, err := os.ReadFile("../../../packages/builder/test/fixtures/protocol-params.fixture.json")
+	fixture, err := os.ReadFile("../testdata/protocol-params.json")
 	if err != nil {
 		t.Fatal(err)
 	}

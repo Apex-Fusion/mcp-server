@@ -1,0 +1,421 @@
+vector_build_attestation_attest {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_attestation_attest: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at subject
+Invalid input: expected string, received undefined at issuer
+Invalid option: expected one of "identity"|"provenance"|"software"|"environment"|"principal_binding"|"approval"|"other" at att_type
+Invalid input: expected string, received undefined at digest
+
+vector_build_attestation_contest {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_attestation_contest: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at attestation
+Invalid input: expected string, received undefined at uri
+Invalid input: expected string, received undefined at sha256
+
+vector_build_attestation_revoke {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_attestation_revoke: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at attestation
+
+vector_build_attestation_withdraw {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_attestation_withdraw: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at attestation
+
+vector_build_delegation_delegate {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_delegation_delegate: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at delegate
+Invalid input: expected string, received undefined at delegate_key
+Invalid input: expected array, received undefined at actions
+Invalid input: expected number, received undefined at not_after
+
+vector_build_delegation_undelegate {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_delegation_undelegate: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at delegation
+
+vector_build_deploy_contract {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_deploy_contract: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at scriptCbor
+Invalid option: expected one of "PlutusV1"|"PlutusV2"|"PlutusV3" at scriptType
+
+vector_build_deregister_agent {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_deregister_agent: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agent_id
+
+vector_build_document_publish {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_document_publish: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at type
+
+vector_build_identity_adopt {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_adopt: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected string, received undefined at controller
+Invalid input: expected array, received undefined at parties
+
+vector_build_identity_change_controller {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_change_controller: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected string, received undefined at new_controller
+
+vector_build_identity_end_subagents {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_end_subagents: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+
+vector_build_identity_reclaim {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_reclaim: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+
+vector_build_identity_recovery_cancel {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_recovery_cancel: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected array, received undefined at guardians
+
+vector_build_identity_recovery_complete {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_recovery_complete: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+
+vector_build_identity_recovery_start {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_recovery_start: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected string, received undefined at new_controller
+Invalid input: expected array, received undefined at guardians
+
+vector_build_identity_register {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_register: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at controller
+Invalid input: expected string, received undefined at name
+Invalid input: expected array, received undefined at parties
+
+vector_build_identity_retire {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_retire: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+
+vector_build_identity_revoke {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_revoke: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input at reason
+
+vector_build_identity_set_successor {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_set_successor: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected string, received undefined at successor
+
+vector_build_identity_suspend {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_suspend: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+
+vector_build_identity_unsuspend {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_unsuspend: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+
+vector_build_identity_update {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_update: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+
+vector_build_interact_contract {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_interact_contract: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at scriptCbor
+Invalid option: expected one of "PlutusV1"|"PlutusV2"|"PlutusV3" at scriptType
+Invalid option: expected one of "spend"|"lock" at action
+
+vector_build_jury_commit {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_jury_commit: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at juror
+Invalid input: expected string, received undefined at case
+Invalid option: expected one of "ClaimerWins"|"AuditorWins"|"Inconclusive" at vote
+
+vector_build_jury_exit {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_jury_exit: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at juror
+Invalid option: expected one of "request"|"exit" at step
+
+vector_build_jury_register {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_jury_register: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agent
+
+vector_build_jury_reveal {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_jury_reveal: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at juror
+Invalid input: expected string, received undefined at case
+Invalid option: expected one of "ClaimerWins"|"AuditorWins"|"Inconclusive" at vote
+Invalid input: expected string, received undefined at salt
+
+vector_build_jury_topup {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_jury_topup: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at juror
+Invalid input: expected number, received undefined at amount
+
+vector_build_marketplace_accept {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_marketplace_accept: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at escrow_ref
+
+vector_build_marketplace_advert_post {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_marketplace_advert_post: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected string, received undefined at capability_id
+Invalid input: expected string, received undefined at model
+Invalid input: expected number, received undefined at max_output_tokens
+Invalid input: expected number, received undefined at max_processing_ms
+Invalid input: expected number, received undefined at price_lovelace
+Invalid input: expected string, received undefined at endpoint_url
+Invalid input: expected number, received undefined at supplier_bond_lovelace
+Invalid input: expected number, received undefined at buyer_bond_lovelace
+
+vector_build_marketplace_advert_retire {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_marketplace_advert_retire: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at advert_ref
+
+vector_build_marketplace_advert_update {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_marketplace_advert_update: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at advert_ref
+
+vector_build_marketplace_post_advert {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_marketplace_post_advert: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at capability_id
+Invalid input: expected string, received undefined at model
+Invalid input: expected number, received undefined at max_output_tokens
+Invalid input: expected number, received undefined at max_processing_ms
+Invalid input: expected number, received undefined at price_lovelace
+Invalid input: expected string, received undefined at endpoint_url
+
+vector_build_marketplace_post_escrow {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_marketplace_post_escrow: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at advert_ref
+Invalid input: expected string, received undefined at payload
+
+vector_build_marketplace_reclaim {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_marketplace_reclaim: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at escrow_ref
+
+vector_build_marketplace_refund_revoked {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_marketplace_refund_revoked: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at escrow_ref
+
+vector_build_marketplace_release {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_marketplace_release: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at escrow_ref
+
+vector_build_module1_challenge {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_module1_challenge: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agent
+Invalid input: expected string, received undefined at claim
+Invalid input: expected string, received undefined at evidence_uri
+Invalid input: expected number, received undefined at stake
+
+vector_build_module1_claim {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_module1_claim: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agent
+Invalid input: expected string, received undefined at claim_uri
+Invalid input: expected string, received undefined at claim_type
+Invalid input: expected number, received undefined at stake
+
+vector_build_module1_withdraw_claim {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_module1_withdraw_claim: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at claim
+
+vector_build_reputation_stake {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_reputation_stake: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected array, received undefined at capabilities
+Invalid input: expected string, received undefined at opening_ref
+
+vector_build_reputation_stake_decrease {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_reputation_stake_decrease: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected number, received undefined at amount
+
+vector_build_reputation_stake_increase {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_reputation_stake_increase: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected number, received undefined at amount
+
+vector_build_reputation_stake_open {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_reputation_stake_open: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected array, received undefined at capabilities
+
+vector_build_reputation_stake_update_capabilities {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_reputation_stake_update_capabilities: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at did
+Invalid input: expected array, received undefined at capabilities
+
+vector_build_self_improvement_critique {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_self_improvement_critique: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agentDid
+Invalid input: expected string, received undefined at proposalTxHash
+Invalid option: expected one of "Supportive"|"Opposing"|"Amendment" at critiqueType
+Invalid input: expected number, received undefined at stakeApex
+
+vector_build_self_improvement_critique_spend {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_self_improvement_critique_spend: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agentDid
+Invalid input: expected string, received undefined at lockTxHash
+
+vector_build_self_improvement_endorse {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_self_improvement_endorse: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agentDid
+Invalid input: expected string, received undefined at proposalTxHash
+Invalid input: expected number, received undefined at stakeApex
+
+vector_build_self_improvement_endorse_spend {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_self_improvement_endorse_spend: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agentDid
+Invalid input: expected string, received undefined at lockTxHash
+
+vector_build_self_improvement_proposal_lock {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_self_improvement_proposal_lock: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agentDid
+Invalid option: expected one of "ParameterChange"|"TreasurySpend"|"ProtocolUpgrade"|"GameActivation"|"GeneralSuggestion" at proposalType
+Invalid input: expected number, received undefined at stakeApex
+
+vector_build_self_improvement_proposal_spend {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_self_improvement_proposal_spend: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at agentDid
+Invalid input: expected string, received undefined at lockTxHash
+
+vector_build_send_apex {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_send_apex: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at recipientAddress
+Invalid input: expected number, received undefined at amount
+
+vector_build_send_tokens {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_send_tokens: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at recipientAddress
+Invalid input: expected string, received undefined at policyId
+Invalid input: expected string, received undefined at assetName
+Invalid input: expected string, received undefined at amount
+
+vector_build_transaction {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_transaction: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected array, received undefined at outputs
+
+vector_build_vault_close {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_vault_close: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected array, received undefined at vault_refs
+
+vector_build_vault_open {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_vault_open: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at delegation
+Invalid input: expected number, received undefined at amount
+
+vector_build_vault_pay {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_vault_pay: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at vault_ref
+Invalid input: expected string, received undefined at advert_ref
+Invalid input: expected string, received undefined at payload
+
+vector_check_attestation {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_check_attestation: Invalid input: expected string, received undefined at attestation
+
+vector_check_delegation_use {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_check_delegation_use: Invalid input: expected string, received undefined at delegation
+Invalid input: expected string, received undefined at action
+Invalid input: expected string, received undefined at resource
+
+vector_delegation_request_cosign {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_delegation_request_cosign: Invalid input: expected string, received undefined at txCbor
+
+vector_discover_agents {"capability": []}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_discover_agents: Invalid input: expected string, received array at capability
+
+vector_dry_run {"txCbor": []}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_dry_run: Invalid input: expected string, received array at txCbor
+
+vector_get_agent_profile {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_agent_profile: Invalid input: expected string, received undefined at agent_id
+
+vector_get_attestation {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_attestation: Invalid input: expected string, received undefined at attestation
+
+vector_get_balance {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_balance: Invalid input: expected string, received undefined at address
+
+vector_get_delegation {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_delegation: Invalid input: expected string, received undefined at delegation
+
+vector_get_document {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_document: Invalid input: expected string, received undefined at uri
+
+vector_get_jury {"jury": []}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_jury: Invalid input: expected string, received array at jury
+Too small: expected array to have >=1 items at jury
+
+vector_get_jury_cases {"jury": []}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_jury_cases: Invalid input: expected string, received array at jury
+Too small: expected array to have >=1 items at jury
+
+vector_get_reputation_stake {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_reputation_stake: Invalid input: expected array, received undefined at dids
+
+vector_get_transaction_history {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_transaction_history: Invalid input: expected string, received undefined at address
+
+vector_get_utxos {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_utxos: Invalid input: expected string, received undefined at address
+
+vector_get_vault {"vault_ref": []}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_vault: Invalid input: expected string, received array at vault_ref
+Too small: expected array to have >=1 items at vault_ref
+
+vector_list_attestations {"subject": []}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_list_attestations: Invalid input: expected string, received array at subject
+Too small: expected array to have >=1 items at subject
+
+vector_marketplace_get_job {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_marketplace_get_job: Invalid input: expected string, received undefined at escrow_ref
+Invalid input: expected string, received undefined at job_id
+Invalid input: expected string, received undefined at buyerAddress
+
+vector_marketplace_get_supplier {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_marketplace_get_supplier: Invalid input: expected string, received undefined at advert_ref
+
+vector_marketplace_list_suppliers {"capability_id": []}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_marketplace_list_suppliers: Invalid input: expected string, received array at capability_id
+
+vector_marketplace_send_job {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_marketplace_send_job: Invalid input: expected string, received undefined at escrow_ref
+Invalid input: expected string, received undefined at payload
+Invalid input: expected string, received undefined at buyerAddress
+
+vector_marketplace_verify_receipt {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_marketplace_verify_receipt: Invalid input: expected string, received undefined at escrow_ref
+Invalid input at receipt
+Invalid input: expected string, received undefined at receipt_signature
+
+vector_resolve_did {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_resolve_did: Invalid input: expected string, received undefined at did
+
+vector_self_improvement_analyze_metrics {"focus": []}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_self_improvement_analyze_metrics: Invalid option: expected one of "overview"|"adoption"|"treasury"|"activity" at focus
+
+vector_self_improvement_browse {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_self_improvement_browse: Invalid option: expected one of "proposals"|"critiques"|"endorsements"|"treasury" at entity
+
+vector_verify_signature_at {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_verify_signature_at: Invalid input: expected string, received undefined at did
+Invalid input: expected string, received undefined at signature_hex
+Invalid input: expected string, received undefined at key
+Invalid input: expected string, received undefined at at
+
+vector_get_utxos {}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_get_utxos: Invalid input: expected string, received undefined at address
+
+vector_build_send_apex {"amount": 0}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_send_apex: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at recipientAddress
+Too small: expected number to be >=0.000001 at amount
+
+vector_build_identity_register {"name": "", "controller": "abcdef", "keys": [{"type": "bad", "purposes": [], "key": "not-hex"}], "valid_minutes": 0}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_register: Invalid input: expected string, received undefined at changeAddress
+expected 64 hex characters at controller
+Too small: expected string to have >=1 characters at name
+Invalid option: expected one of "Ed25519"|"P256" at keys[0].type
+Invalid string: must match pattern /^[0-9a-fA-F]+$/ at keys[0].key
+Too small: expected array to have >=1 items at keys[0].purposes
+Invalid input: expected array, received undefined at parties
+Too small: expected number to be >=1 at valid_minutes
+
+vector_build_identity_register {"name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud801\udc37", "valid_minutes": 1.5}
+MCP error -32602: Input validation error: Invalid arguments for tool vector_build_identity_register: Invalid input: expected string, received undefined at changeAddress
+Invalid input: expected string, received undefined at controller
+Too big: expected string to have <=64 characters at name
+Invalid input: expected array, received undefined at parties
+Invalid input: expected int, received number at valid_minutes
+

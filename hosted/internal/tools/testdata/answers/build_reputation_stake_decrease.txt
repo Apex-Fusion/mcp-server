@@ -1,0 +1,30 @@
+# Reputation Stake Decrease Built (Unsigned, Not Submitted)
+
+**Stake ref (after submit):** `b6a0c23dc2c2f0eb7f80b475c27fea2c2f39dd3c9ec61757ce9732a5e4ac79d1#0` (replaces `4b263321e78a64ee4ae442fbff1cfb0ceae1a7cc5d7d13e758536d00aadab82d#0`)
+**Agent:** `did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3`
+**Taken out:** 3.125000 AP3X
+**Paid to:** `addr1vywlka9ge0x6y4xxtdwatk2alz0kpv5tz80ymgk76w7plxcd3pk9k` (key `1dfb74a8cbcda254c65b5dd5d95df89f60b28b11de4da2ded3bc1f9b`, the agent's controller key, because the record no longer declares the owner key of the stake)
+**Stake keeps:** 14.125000 AP3X counted, 14.125000 AP3X in the output (module minimum 10.000000 AP3X)
+**Controller key:** `1dfb74a8cbcda254c65b5dd5d95df89f60b28b11de4da2ded3bc1f9b`
+**Stake time (last_updated):** 2026-12-22T13:03:56.000Z
+**Next change:** a decrease or a capability update from 2026-12-23T13:03:56.000Z
+**Valid:** 2026-12-22T12:32:56.000Z to 2026-12-22T13:03:56.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.444033 AP3X
+
+**Required signers** (2):
+
+| key hash | signs as |
+|---|---|
+| `1dfb74a8cbcda254c65b5dd5d95df89f60b28b11de4da2ded3bc1f9b` | controller of did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3 (the validator reads controll… |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab00828258204b263321e78a64ee4ae442fbff1cfb0ceae1a7cc5d7d13e758536d00aadab82d008258204b263321e78a64ee4ae442fbff1cfb0ceae1a7cc5d7d13e758536d00aadab82d010183a300581d71fad945ab20f61a58fbdf6a33a8f491899b7dd4167fb64200bc06042401821a00d787c8a1581cfad945ab20f61a58fbdf6a33a8f491899b7dd4167fb64200bc060424a158207273746b5f47f43cec5e12084b7887b7fb2d2f7d93038a7fae215bd7aef2662101028201d81858a9d8799f5820a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3d8799f581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716eff1a00d787c89f5264656d6f2e746578742e73746174732e76315464656d6f2e746578742e73756d6d6172792e7631ff1b000001a29dd9f2600080d8799f582097cff88010025d7a81b133a629862050ff2c308e5392cb11b64839d317390ef300ffffa200581d611dfb74a8cbcda254c65b5dd5d95df89f60b28b11de4da2ded3bc1f9b011a002faf08a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a76175d33021a0006c681031a02789d5c081a027896180b5820dcf10ffe78bb39163445d72760a0f4292300a2e3e56c44a3d8046d43e674a5620dd9010281825820f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2010ed9010281581c1dfb74a8cbcda254c65b5dd5d95df89f60b28b11de4da2ded3bc1f9b0f01111a004c4b4012d90102848258200add1592bdf312fede7f66c48835dee17638af884d37e7246b2bab7e01752ae000825820bcd480d70063e2c7be3c9df2447b67a764e180fc73a3cd3481000a62fcd713d300825820f194fa5a853e2a775fac5f8091b6d9d412adcfe6c5845512fa3304b00ebc7a44008258207e0000017e0000017e0000017e0000017e0000017e0000017e0000017e00000100a105a182000082d87b9f1a002faf08ff821a000b82bf1a0ea04f0ff5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"controller_key_hash":"1dfb74a8cbcda254c65b5dd5d95df89f60b28b11de4da2ded3bc1f9b","did":"did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3","fee":"444033","last_updated":1797944636000,"payee_key_hash":"1dfb74a8cbcda254c65b5dd5d95df89f60b28b11de4da2ded3bc1f9b","payee_reason":"controller","payout_address":"addr1vywlka9ge0x6y4xxtdwatk2alz0kpv5tz80ymgk76w7plxcd3pk9k","previous_ref":"4b263321e78a64ee4ae442fbff1cfb0ceae1a7cc5d7d13e758536d00aadab82d#0","ready_at":1798031036000,"required_signers":[{"key_hash":"1dfb74a8cbcda254c65b5dd5d95df89f60b28b11de4da2ded3bc1f9b","roles":["controller of did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3 (the validator reads controller_signed)"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"stake_amount":"14125000","stake_id":"97cff88010025d7a81b133a629862050ff2c308e5392cb11b64839d317390ef3#0","stake_lovelace":"14125000","stake_ref":"b6a0c23dc2c2f0eb7f80b475c27fea2c2f39dd3c9ec61757ce9732a5e4ac79d1#0","taken_lovelace":"3125000","tx_hash":"b6a0c23dc2c2f0eb7f80b475c27fea2c2f39dd3c9ec61757ce9732a5e4ac79d1","valid_from":1797942776000,"valid_to":1797944636000}
+```

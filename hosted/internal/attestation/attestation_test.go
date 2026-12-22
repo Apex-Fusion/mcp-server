@@ -92,7 +92,7 @@ const (
 )
 
 func TestEnvelopeWire(t *testing.T) {
-	// OpenSSL signatures from attestation-build.test.ts, not signed by this codec.
+	// OpenSSL made these signatures, not this codec.
 	for _, tc := range []struct {
 		name string
 		a    datum

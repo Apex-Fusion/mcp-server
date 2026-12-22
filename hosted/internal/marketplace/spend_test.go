@@ -39,8 +39,8 @@ func TestMarketplaceSpendCBOR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyScript := escrowPublicHex(t, "escrow-script.fixture.ts", "ESCROW_SCRIPT_CBOR")
-	open := escrowPublicHex(t, "marketplace.fixture.ts", "ESCROW_OPEN_DATUM_HEX")
+	legacyScript := escrowPublicHex(t, "escrowScript")
+	open := escrowPublicHex(t, "escrowOpenDatum")
 	buyer := escrowFixtureAddress(t, common.AddressTypeKeyNone, fixtureBuyerHash, "")
 	supplier := escrowFixtureAddress(t, common.AddressTypeKeyNone, fixtureSupplierHash, "")
 	other := escrowFixtureAddress(t, common.AddressTypeKeyNone, strings.Repeat("a9", 28), "")
@@ -296,7 +296,7 @@ func spendFixtureValue(lovelace int64, policy, token string, amount uint64) map[
 
 func spendFixtureParams(t *testing.T) map[string]any {
 	t.Helper()
-	file, err := os.ReadFile("../../../packages/builder/test/fixtures/protocol-params.fixture.json")
+	file, err := os.ReadFile("../testdata/protocol-params.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +410,7 @@ func spendFixtureReply(result any) (*http.Response, error) {
 }
 
 func TestMarketplaceEscrowKoiosFailure(t *testing.T) {
-	open := escrowPublicHex(t, "marketplace.fixture.ts", "ESCROW_OPEN_DATUM_HEX")
+	open := escrowPublicHex(t, "escrowOpenDatum")
 	claimed := escrowFixtureDatum(t, open, escrowClaimed, nil, nil)
 	world := escrowFixtureWorld{
 		root:       escrowFixtureRow(fixturePostTx, fixtureLegacyAddress, open, true),

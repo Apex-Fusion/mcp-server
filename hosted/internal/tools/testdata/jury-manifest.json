@@ -1,0 +1,26 @@
+{
+  "format": "vector-module1-jury-deployment/1",
+  "network": "mainnet",
+  "params": {
+    "identity_hash": "d958b823faaa76977d0a07bd9622e87d8e2c85f6692f7f8e8db77762",
+    "m1_claim": "53f6fc36219a3bc3c8af33c830480cff65aadb51baabb0bf485b4523",
+    "m1_challenge": "9873ba3348eef1c277bcd6dce266ae170f68aa3baa64cf859d0eec08",
+    "treasury": "addr1wx2yu92dtp70q0stsv8kmnrv284lh836lp0l936x6gsrggshvzzlc",
+    "bond_min": 250000000,
+    "slash": 25000000,
+    "juror_floor": 10000000,
+    "eligibility_delay": 259200000,
+    "exit_notice": 259200000,
+    "commit_window": 7200000,
+    "reveal_window": 7200000,
+    "resolve_margin": 7200000,
+    "claim_period": 2592000000,
+    "quorum": 3,
+    "majority_num": 2,
+    "majority_den": 3
+  },
+  "params_cbor": "d8799f581cd958b823faaa76977d0a07bd9622e87d8e2c85f6692f7f8e8db77762581c53f6fc36219a3bc3c8af33c830480cff65aadb51baabb0bf485b4523581c9873ba3348eef1c277bcd6dce266ae170f68aa3baa64cf859d0eec08d8799fd87a9f581c944e154d587cf03e0b830f6dcc6c51ebfb9e3af85ff2c746d2203422ffd87a80ff1a0ee6b2801a017d78401a009896801a0f7314001a0f7314001a006ddd001a006ddd001a006ddd001a9a7ec800030203ff",
+  "script_hash": "733936500845a3b6e3c298e8ef5ef737e0c26c60ae475d7aa203b3dd",
+  "address": "addr1w9enjdjsppz68dhrc2vw3m677um7psnvvzhywht65gpm8hgxam0s0",
+  "reference_script": "e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7#0"
+}

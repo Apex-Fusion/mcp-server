@@ -1,0 +1,23 @@
+# Unsigned Escrow Post Built (Not Submitted)
+
+**Hiring:** `demo.text.stats.v1` from supplier key `008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079`, endpoint host `agent.example`
+**Agent:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae (the escrow names it; its receipt must name it too)
+**Escrow ref (after submit):** `8d3ce54bc97af36d56f69fe7c34a16c5616f09d74722fa7c6d093cade330b0ab#0`
+**Locked:** 4.000000 = price 2.000000 + supplier bond 1.000000 + buyer bond 1.000000 (floored to the min-UTxO of the Submitted datum). If the supplier submits, accept within 600 s: it receives price + supplier bond and your buyer bond (plus any floor excess) returns. Miss that window and the supplier may Release and keep everything locked (price + both bonds + any floor excess). If it never submits, anybody may Reclaim after 2026-12-22T12:43:45.382Z, and everything returns to your address; if the agent's record is revoked or retired first, anybody may return everything at once with vector_build_marketplace_refund_revoked.
+**Deliver by:** 2026-12-22T12:43:45.382Z
+**Valid until:** 2026-12-22T12:36:50.425Z (sign and submit before then: a Post that landed later would give the supplier less than its window, so it is not valid after this time and has to be built again)
+**Payload hash:** `8de004dcfc2e7c374f34ecee4433b5383862ffce95d45841a3e3408f7bfe9d5b`
+**Estimated fee:** 0.500000
+**Collateral kept aside:** yes
+**Required signers:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` (buyer (wallet: inputs, fee and collateral))
+
+**Unsigned TX CBOR:**
+```
+84a70081825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32000182a300581d71842c1a9ee8a9d6da7dd60319e18c2c31c78e3fd11c1e3d3ccf7db6f2011a003d0900028201d81859013ed8799f581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e581c008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079d8799f5820adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad00ff5264656d6f2e746578742e73746174732e763158202d0f6da481c49f79b1297fea6958cbeb404e102df8aa30acdf34c1a54129c6ef58208de004dcfc2e7c374f34ecee4433b5383862ffce95d45841a3e3408f7bfe9d5b1a001e84801a000f42401a000f42401b000001a29dc779661b000001a29dbe6559d87a80d87a80d879805820aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaed8799fd8799fd8799fd8799f581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716effd87a80ffd87a80ffffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b561fe0021a0007a120031a02789702081a027896120ed9010281581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e0f01a0f5f6
+```
+
+Keep the payload byte-identical for vector_marketplace_send_job (the JSON block below carries it verbatim). Sign it locally with vector_signer_sign { txCbor }, broadcast with vector_submit_transaction { signedTxCbor }, then confirm with vector_await_transaction { txHash }.
+
+```json
+{"agent_id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","collateral_kept":true,"deliver_by":1797943425382,"did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","escrow_ref":"8d3ce54bc97af36d56f69fe7c34a16c5616f09d74722fa7c6d093cade330b0ab#0","fee":"500000","layout":"identity","lock_lovelace":"4000000","payload":"truncated \ud800 message","prompt_hash":"8de004dcfc2e7c374f34ecee4433b5383862ffce95d45841a3e3408f7bfe9d5b","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["buyer (wallet: inputs, fee and collateral)"]}],"tx_hash":"8d3ce54bc97af36d56f69fe7c34a16c5616f09d74722fa7c6d093cade330b0ab","valid_to":1797943010425}
+```

@@ -1,0 +1,28 @@
+# Endorsement Lock Built, Step 1 of 2 (Unsigned, Not Submitted)
+
+**Agent:** did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3
+**Declared credential:** f6a334a39057527cc60991600951cb7a9ad79897c31c65a1fa688ca5 (controller key of did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3)
+**Proposal:** f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1#1 (seed 5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e#2), by did:vector:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+**Stake:** 5.000000 AP3X (the lock holds 7.000000 AP3X)
+**Lock output:** ba3ae30d1f86088289128e7af20afc9aead8066209a0179dd587f58e07be64e0#0 at addr1w9ex48kyq6jjqglcxwl6gsgxlfprcldysvah55je7gj7d5g2flns7
+**Valid:** 2026-12-22T12:32:51.000Z to 2026-12-22T13:03:51.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.173398 AP3X
+
+**Required signers** (1):
+
+| key hash | signs as |
+|---|---|
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84a60081825820a7f16be4e59fae7378f3732e2e2cb0da714a6674d8ce037798574b69633f445a010182a300581d71726a9ec406a52023f833bfa44106fa423c7da4833b7a5259f225e6d1011a006acfc0028201d818587dd8799f5820a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3d8799f581cf6a334a39057527cc60991600951cb7a9ad79897c31c65a1fa688ca5ffd8799f58205e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e02ff1a004c4b401b000001a29dbd7d38ffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3a6c279d021a0002a556031a02789d57081a027896130f01a0f5f6
+```
+
+After this confirms (vector_await_transaction { txHash: "ba3ae30d1f86088289128e7af20afc9aead8066209a0179dd587f58e07be64e0" }), call vector_build_self_improvement_endorse_spend { changeAddress, agentDid: "did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3", lockTxHash: "ba3ae30d1f86088289128e7af20afc9aead8066209a0179dd587f58e07be64e0", lockOutputIndex: 0 }. Step 2 needs the signature of the declared credential f6a334a39057527cc60991600951cb7a9ad79897c31c65a1fa688ca5.
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"agent_did":"did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3","credential_key_hash":"f6a334a39057527cc60991600951cb7a9ad79897c31c65a1fa688ca5","fee":"173398","lock_lovelace":"7000000","lock_output_index":0,"lock_tx_hash":"ba3ae30d1f86088289128e7af20afc9aead8066209a0179dd587f58e07be64e0","proposal":"f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1#1","proposer_did":"did:vector:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"script_address":"addr1w9ex48kyq6jjqglcxwl6gsgxlfprcldysvah55je7gj7d5g2flns7","seed":"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e#2","stake_lovelace":"5000000","step":1,"tx_hash":"ba3ae30d1f86088289128e7af20afc9aead8066209a0179dd587f58e07be64e0","valid_from":1797942771000,"valid_to":1797944631000}
+```

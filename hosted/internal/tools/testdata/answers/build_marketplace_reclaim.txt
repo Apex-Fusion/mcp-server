@@ -1,0 +1,18 @@
+# Unsigned Reclaim Built (Not Submitted)
+
+**Escrow:** `e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1#0`
+**Agent:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae (the escrow names it; its receipt must name it too)
+**Returned:** 4.600000: everything the escrow holds, to its refund address addr1qylasu4y34ccwt8hv55tkswa9fthtck9xtppvc4y03kwhaztd0jlxdzk72zj8mgy6x4269v9gytkgffh3k8d3l8987yqu5c35z; anybody may submit this Reclaim
+**Estimated fee:** 0.500000
+**Required signers:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` (wallet (inputs, fee and collateral))
+
+**Unsigned TX CBOR:**
+```
+84aa008282582038cae8545245dfc018e219149a29a0285a78db9fca5cc56872d50929d7612cfe01825820e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1000182a2005839013fd872a48d71872cf76528bb41dd2a5775e2c532c21662a47c6cebf44b6be5f33456f28523ed04d1aaad158541176425378d8ed8fce53f8801821a004630c0a1581c11111111111111111111111111111111111111111111111111111111a14954657374546f6b656e05a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b548695021a0007a120031a027898a7081a027896130b582050ebb164d792b89f1a50e0833697511e2b5755c6500506772570e2a8939ebb3a0dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e004a105a182000182d87c80821a00039f931a0529cb12f5f6
+```
+
+Sign it locally with vector_signer_sign { txCbor }, broadcast with vector_submit_transaction { signedTxCbor }, then confirm with vector_await_transaction { txHash }.
+
+```json
+{"agent_did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","buyer_address":"addr1qylasu4y34ccwt8hv55tkswa9fthtck9xtppvc4y03kwhaztd0jlxdzk72zj8mgy6x4269v9gytkgffh3k8d3l8987yqu5c35z","buyer_lovelace":"4600000","escrow_ref":"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1#0","full_refund":true,"layout":"identity","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"tx_hash":"bf094ca189110b5f3d5433cf2755640b2a36cddb03456f57656a8a53ea57b121"}
+```

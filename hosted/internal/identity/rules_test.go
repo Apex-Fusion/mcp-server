@@ -121,7 +121,7 @@ func TestIdentityKeysPartiesAndHolds(t *testing.T) {
 }
 
 func TestAdoptionAllowlistGolden(t *testing.T) {
-	// The five identifiers are the public identity-world.ts test allowlist.
+	// Five synthetic identifiers.
 	ids := []string{strings.Repeat("44", 32), strings.Repeat("11", 32), strings.Repeat("55", 32), strings.Repeat("33", 32), strings.Repeat("22", 32)}
 	const root = "1897d84a2d199a303f0f822cd3789415cf55aec2e842de5a354ef5ee7112b25f"
 	if got := AllowlistRoot(ids); got != root {

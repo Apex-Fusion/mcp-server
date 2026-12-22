@@ -1,0 +1,27 @@
+# Juror Registration Built (Unsigned, Not Submitted)
+
+**Jury:** 733936500845a3b6e3c298e8ef5ef737e0c26c60ae475d7aa203b3dd at addr1w9enjdjsppz68dhrc2vw3m677um7psnvvzhywht65gpm8hgxam0s0
+**Juror token:** 6a72725fc0fb014b458663d0aa1733524ba95b56daf773ee33ef74c72ca2dbf9 (from the seed f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1#0: if that output is spent first, build again)
+**Juror output:** #0 at addr1w9enjdjsppz68dhrc2vw3m677um7psnvvzhywht65gpm8hgxam0s0, bond 250.000000 AP3X
+**Juror:** did:vector:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1, owner key c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e
+**Prompt hash:** 798654f8b7e3f8c73ef846160a839f173746b0f076037264ef3ba1be0a6c0a86 (the prompt document is in the metadata of this transaction)
+**Can vote from:** 2026-12-25T13:03:55.000Z (registration 2026-12-22T13:03:55.000Z plus the eligibility delay)
+**Valid:** 2026-12-22T12:32:55.000Z to 2026-12-22T13:03:55.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.424491 AP3X
+
+**Required signers** (1):
+
+| key hash | signs as |
+|---|---|
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | juror owner; wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ad0081825820f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1000182a300581d71733936500845a3b6e3c298e8ef5ef737e0c26c60ae475d7aa203b3dd01821a0ee6b280a1581c733936500845a3b6e3c298e8ef5ef737e0c26c60ae475d7aa203b3dda158206a72725fc0fb014b458663d0aa1733524ba95b56daf773ee33ef74c72ca2dbf901028201d8185873d8799f5820b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e5820798654f8b7e3f8c73ef846160a839f173746b0f076037264ef3ba1be0a6c0a861b000001a29dd9ee78d87a8080ffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a68486755021a00067a2b031a02789d5b075820ae5730e8144d7f9ca2d8e4af3e4bd1f5320b61bda8ae997e572dab681c5dcce4081a0278961709a1581c733936500845a3b6e3c298e8ef5ef737e0c26c60ae475d7aa203b3dda158206a72725fc0fb014b458663d0aa1733524ba95b56daf773ee33ef74c72ca2dbf9010b58203f5e41fa1f1b0df3666b83185cc4e7014c313057a2f7d2998a41870146f907aa0dd9010281825820f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2010ed9010281581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e0f01111a004c4b4012d9010282825820e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e700825820333333333333333333333333333333333333333333333333333333333333333300a105a182010082d8799fd8799f5820f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f100ffff821a000519db1a06fcf8d3f5a1195644a4616481781f7b2274797065223a22766563746f722d6a7572792d70726f6d70742f31227d616d706170706c69636174696f6e2f6a736f6e61746c6a75726f722d70726f6d7074617601
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"agent_did":"did:vector:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1","bond_lovelace":"250000000","eligible_from":1798203835000,"fee":"424491","juror_output_index":0,"juror_token":"6a72725fc0fb014b458663d0aa1733524ba95b56daf773ee33ef74c72ca2dbf9","jury":"733936500845a3b6e3c298e8ef5ef737e0c26c60ae475d7aa203b3dd","owner":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","prompt_hash":"798654f8b7e3f8c73ef846160a839f173746b0f076037264ef3ba1be0a6c0a86","registered_at":1797944635000,"required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["juror owner","wallet (inputs, fee and collateral)"]}],"seed":"f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1#0","tx_hash":"661151b4b5bcd9e8f5233af13835114485f386408dc2abbe49b4ac24d5a5c559","valid_from":1797942775000,"valid_to":1797944635000}
+```
