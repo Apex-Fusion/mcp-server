@@ -1,0 +1,27 @@
+# Unsigned Advert Post Built (Not Submitted)
+
+**Layout:** legacy, until the escrow switch (slot 37226741, 2026-11-03T13:25:41Z); for the identity layout use vector_build_marketplace_advert_post
+**Advert ref (after submit):** `0587e24a8f8198fe3b0c9d08205b9a8ad28f69613a2f8af59a5cd370b72803e8#0`
+**Supplier key:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` (the key of changeAddress; only it can retire the advert)
+**Capability:** `demo.text.stats.v1`, model `echo-v1`, up to 256 output tokens
+**Per job:** a buyer locks price 2.000000 + supplier bond 3.000000 + buyer bond 1.000000; on Accept the supplier receives price + supplier bond and the buyer bond returns to the buyer
+**Processing window:** 180000 ms
+**Endpoint host:** `agent.example`
+**Detail URI:** (none), detail hash `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` (the sha256 of no bytes (no detail URI))
+**Deposit locked:** 3.000000 (returns to you when you retire the advert with vector_build_marketplace_advert_retire)
+**Valid until:** 2026-12-22T12:38:51.693Z (sign and submit before then, or build it again)
+**Estimated fee:** 0.500000
+**Collateral kept aside:** yes
+
+**Supplier runtime:** once this confirms, set your supplier runtime's ADVERT_REF to this advert_ref and restart it: the supplier template serves only the advert ADVERT_REF names (after a Retire and a new Post, ADVERT_REF must change to the new ref).
+
+**Unsigned TX CBOR:**
+```
+84a7008182582038cae8545245dfc018e219149a29a0285a78db9fca5cc56872d50929d7612cfe010182a300581d719929fa4eed8b66b30b8608e601ed2a4b7b413a2413dd13ab275594da011a002dc6c0028201d81858aed8798d581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e5264656d6f2e746578742e73746174732e7631476563686f2d76311b00000000000001001b000000000002bf201b00000000001e84801b00000000002dc6c01b00000000000f42405568747470733a2f2f6167656e742e6578616d706c65405820e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b8551b000001a29dbe6a4dd87980a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b26bfd5021a0007a120031a0278977b081a027896130ed9010281581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e0f01a0f5f6
+```
+
+Sign it locally with vector_signer_sign { txCbor }, broadcast with vector_submit_transaction { signedTxCbor }, then confirm with vector_await_transaction { txHash }. Once it confirms, vector_marketplace_get_supplier { advert_ref } reads the advert back.
+
+```json
+{"advert_ref":"0587e24a8f8198fe3b0c9d08205b9a8ad28f69613a2f8af59a5cd370b72803e8#0","advertised_at":1797942831693,"capability_id":"demo.text.stats.v1","collateral_kept":true,"deposit_lovelace":"3000000","detail_hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","detail_hash_source":"empty","fee":"500000","layout":"legacy","supplier_pkh":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","tx_hash":"0587e24a8f8198fe3b0c9d08205b9a8ad28f69613a2f8af59a5cd370b72803e8","valid_to":1797943131693}
+```

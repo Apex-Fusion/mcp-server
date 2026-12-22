@@ -2,7 +2,9 @@
 
 pkgs.mkShell {
   buildInputs = with pkgs; [
-    nodejs_22
-    nodePackages.npm
+    go        # builder and signer
+    nodejs_22 # npm package of the signer
+    python3   # tests of the release script
+    jq        # hosted/internal/deployment/gen-scripts.sh
   ];
 }

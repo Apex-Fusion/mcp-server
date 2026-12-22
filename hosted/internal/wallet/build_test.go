@@ -19,8 +19,8 @@ import (
 	"github.com/Apex-Fusion/mcp-server/hosted/internal/server"
 )
 
-// From packages/builder/test/fixtures/fixture-provider.ts and its protocol
-// parameters fixture. The values below are the Ogmios form of that fixture.
+// A synthetic wallet. The parameters are the Ogmios form of
+// ../testdata/protocol-params.json.
 const (
 	fixtureWallet    = "addr1qylasu4y34ccwt8hv55tkswa9fthtck9xtppvc4y03kwhaztd0jlxdzk72zj8mgy6x4269v9gytkgffh3k8d3l8987yqu5c35z"
 	fixtureRecipient = "addr1wx434t2jc3m5uhdf7tq05xjdqu3q5z7a2lhrmn5mapsd43srh7ll8"

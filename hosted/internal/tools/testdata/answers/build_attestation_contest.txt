@@ -1,0 +1,27 @@
+# Attestation Contest Built (Unsigned, Not Submitted)
+
+**Attestation:** e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7
+**Subject:** did:vector:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3
+**Action:** Contest: the subject replaces its earlier reply to the attestation of did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+**Attestation output:** #0 at addr1w800jzxz3dgqjauay8a3cmxltsdjw2w7c7dar5788zznz0c3xr5sj, 6.000000 AP3X
+**Reply:** https://subject.example/reply (SHA-256 abababababababababababababababababababababababababababababababab)
+**Valid:** 2026-12-22T12:32:51.000Z to 2026-12-22T13:03:51.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.345132 AP3X
+
+**Required signers** (2):
+
+| key hash | signs as |
+|---|---|
+| `d22bfd86065a5b5839def461fdc05b5505707f84559593c9e46f9dc0` | controller of the subject did:vector:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3 |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab00828258201ded693678881f8cd8e57a9a28bde4116cae14d9a68507a99252a945c590b2a2008258201ded693678881f8cd8e57a9a28bde4116cae14d9a68507a99252a945c590b2a2010182a300581d71def908c28b5009779d21fb1c6cdf5c1b2729dec79bd1d3c73885313f01821a005b8d80a1581cdef908c28b5009779d21fb1c6cdf5c1b2729dec79bd1d3c73885313fa15820e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e701028201d818590107d8799f5820c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c358208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394d8799f5820aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeff00d87a80d87a805820d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d87a80d87a801b000001a29897f428d87a80d87a80d87980d87a9f1b000001a29dbd7d3804ffd8799fd8799f581d68747470733a2f2f7375626a6563742e6578616d706c652f7265706c795820ababababababababababababababababababababababababababababababababffff80ffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b905dd0021a0005442c031a02789d57081a027896130b58203891ab296d1754b42e52a23d2490a0123a80886d7dbed9b68c973a8b03be54eb0dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581cd22bfd86065a5b5839def461fdc05b5505707f84559593c9e46f9dc00f01111a004c4b4012d9010282825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e001825820c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c400a105a182000082d87a80821a0007042e1a0992fd36f5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"action":"Contest","attestation":"e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7","attestation_lovelace":"6000000","attestation_output_index":0,"contested_sha256":"abababababababababababababababababababababababababababababababab","contested_uri":"https://subject.example/reply","fee":"345132","required_signers":[{"key_hash":"d22bfd86065a5b5839def461fdc05b5505707f84559593c9e46f9dc0","roles":["controller of the subject did:vector:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"tx_hash":"6ea9097456a6616efb0f6d1457373632b057a0a021027c1527143bb83cc870b9","valid_from":1797942771000,"valid_to":1797944631000}
+```

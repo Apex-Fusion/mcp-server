@@ -1,0 +1,31 @@
+# Identity Registration Built (Unsigned, Not Submitted)
+
+**DID:** did:vector:6ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0 (from the seed e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32#0: if that output is spent first, build again for a new DID)
+**Name:** Tool Agent
+**Endpoint:** none
+**Warning:** no endpoint, so the catalogs, the agent card and protocol detection stay empty for this agent. Add one with the endpoint input of vector_build_identity_update
+**Kind:** independent agent
+**Record output:** #0 at addr1wxtuk36rvuxf0qwc6hxheez8f38l2rfn5d3vdr3e4fycwtcujhrtg, deposit 10.000000 AP3X
+**Created at:** 2026-12-22T13:03:50.000Z
+**Valid:** 2026-12-22T12:32:50.000Z to 2026-12-22T13:03:50.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.464562 AP3X
+
+**Required signers** (4):
+
+| key hash | signs as |
+|---|---|
+| `0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06` | controller; party 1 (Accountable) (the controller) |
+| `008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079` | listed key 1 |
+| `8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799` | party 2 (Provider) |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ac0081825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32000182a300581d7197cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872f01821a00989680a1581c97cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872fa158206ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae001028201d81858d3d8799f58208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c9fd8799fd8798058208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b39409d87a80ffff9fd8799fd87980d87b80d87a801b000001a29dbd7950d87a8003d87a80ffd8799fd87b80d8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799ffd87a801b000001a29dbd7950d87a8001d87a80ffff00d87a80d87980004a546f6f6c204167656e74404040801b000001a29dd9daf0d87980ffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3afb1cce021a000716b2031a02789d56081a0278961209a1581c97cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872fa158206ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0010b5820bf61b962c3a55850ccd456f70397794c836f15836248b2555a3b7b152d7d99ef0dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010283581c0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06581c008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca0087990f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e000a105a182010082d8799fd8799f5820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c3200ffff821a0009128a1a0c7f2407f5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"created_at":1797944630000,"deposit_lovelace":"10000000","did":"did:vector:6ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0","endpoint":null,"fee":"464562","id":"6ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0","record_output_index":0,"required_signers":[{"key_hash":"0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06","roles":["controller","party 1 (Accountable) (the controller)"]},{"key_hash":"008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079","roles":["listed key 1"]},{"key_hash":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","roles":["party 2 (Provider)"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"seed":"e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32#0","tx_hash":"63eea908f7651e30281f3724644aaf4cb339fab14a2c104fc9ca5dfa6c5cdc2a","valid_from":1797942770000,"valid_to":1797944630000}
+```

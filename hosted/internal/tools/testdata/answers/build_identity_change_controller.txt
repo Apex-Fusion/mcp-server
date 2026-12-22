@@ -1,0 +1,28 @@
+# Controller Change Built (Unsigned, Not Submitted)
+
+**DID:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+**Action:** ChangeController: controller key 0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06 to 8b218424ad74df25d35c2ea8e094a4c5c5aeb2cbb442419331569313; subagent epoch 3 to 4, so every subagent created under epoch 3 or earlier ends; the pending recovery is cancelled; holds stay
+**Record output:** #0 at addr1wxtuk36rvuxf0qwc6hxheez8f38l2rfn5d3vdr3e4fycwtcujhrtg, 10.000000 AP3X
+**New controller:** key hash 8b218424ad74df25d35c2ea8e094a4c5c5aeb2cbb442419331569313
+**Subagent epoch:** 4 (every subagent created under an older epoch ends)
+**Valid:** 2026-12-22T12:32:50.000Z to 2026-12-22T13:03:50.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.501261 AP3X
+
+**Required signers** (3):
+
+| key hash | signs as |
+|---|---|
+| `0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06` | controller |
+| `8b218424ad74df25d35c2ea8e094a4c5c5aeb2cbb442419331569313` | new controller |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab00828258205995a88611291beac54998aa47c3be3447df3fdc96bde6bf7fd9a3605aab8341008258205995a88611291beac54998aa47c3be3447df3fdc96bde6bf7fd9a3605aab8341010182a300581d7197cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872f01821a00989680a1581c97cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872fa15820aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae01028201d8185901ced8799f5820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c9fd8799fd8798058208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394181bd87a80ffff9fd8799fd87980d87b80d87a801b000001a144955600d87a8003d87a80ffd8799fd87d80d8799f581cb89520cd956f7b0adbba16df0d26bd015a427955e3bf8faae069118dffd87a801b000001a144955600d87a8004d87a80ffd8799fd87d80d8799f581cfd5939fb5601e5b41eee666dba14c0a7d151d4cd9b0e16691ce3a9a4ffd87a801b000001a144955600d87a8004d87a80ffd8799fd87980d8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799ffd87a801b000001a144955600d87a8003d87a80ffff02d87a80d87980044a54657374204167656e7456416e206167656e7420666f722074686520746573747346637573746f6d5568747470733a2f2f6167656e742e6578616d706c659f5264656d6f2e746578742e73746174732e7631ff1b000001a144955600d87a9f9fd8799fd8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799ff18441b000001a29dbd79501b000001a2ad308d50ffffffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b7bffc3021a0007a60d031a02789d56081a027896120b58207ae5e58678efba6f4fd9ae11723412d34b041282d784f107b25c8d82d41595e40dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010282581c0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06581c8b218424ad74df25d35c2ea8e094a4c5c5aeb2cbb4424193315693130f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e000a105a182000082d87a80821a000f7d0c1a14f4bfeaf5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"action":"ChangeController","did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","fee":"501261","id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","new_controller":"ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c","new_controller_key_hash":"8b218424ad74df25d35c2ea8e094a4c5c5aeb2cbb442419331569313","record_lovelace":"10000000","record_output_index":0,"required_signers":[{"key_hash":"0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06","roles":["controller"]},{"key_hash":"8b218424ad74df25d35c2ea8e094a4c5c5aeb2cbb442419331569313","roles":["new controller"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"subagent_epoch":4,"tx_hash":"87208b81c0d43c56e02a56f2c6d157179c50cd87fc9806c57c5bc655bae70aa9","valid_from":1797942770000,"valid_to":1797944630000}
+```

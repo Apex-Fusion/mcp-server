@@ -1,0 +1,28 @@
+# Unsuspension Built (Unsigned, Not Submitted)
+
+**DID:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+**Action:** Unsuspend: the hold by key hash 8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799 ends; no hold remains, so the status is Active
+**Record output:** #0 at addr1wxtuk36rvuxf0qwc6hxheez8f38l2rfn5d3vdr3e4fycwtcujhrtg, 10.000000 AP3X
+**Holds kept:** none
+**Holds dropped:** key hash 8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799, securityInvestigation (68), 2026-12-22T12:32:50.000Z to 2026-12-25T12:32:50.000Z (its author lifts it)
+**New status:** Active
+**Valid:** 2026-12-22T12:32:50.000Z to 2026-12-22T13:03:50.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.496404 AP3X
+
+**Required signers** (2):
+
+| key hash | signs as |
+|---|---|
+| `8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799` | author of the hold |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab008282582087208b81c0d43c56e02a56f2c6d157179c50cd87fc9806c57c5bc655bae70aa90082582087208b81c0d43c56e02a56f2c6d157179c50cd87fc9806c57c5bc655bae70aa9010182a300581d7197cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872f01821a00989680a1581c97cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872fa15820aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae01028201d818590191d8799f5820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c9fd8799fd8798058208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394181bd87a80ffff9fd8799fd87980d87b80d87a801b000001a144955600d87a8003d87a80ffd8799fd87d80d8799f581cb89520cd956f7b0adbba16df0d26bd015a427955e3bf8faae069118dffd87a801b000001a144955600d87a8004d87a80ffd8799fd87d80d8799f581cfd5939fb5601e5b41eee666dba14c0a7d151d4cd9b0e16691ce3a9a4ffd87a801b000001a144955600d87a8004d87a80ffd8799fd87980d8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799ffd87a801b000001a144955600d87a8003d87a80ffff02d87a80d87980044a54657374204167656e7456416e206167656e7420666f722074686520746573747346637573746f6d5568747470733a2f2f6167656e742e6578616d706c659f5264656d6f2e746578742e73746174732e7631ff1b000001a144955600d87980ffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b746caf021a00079314031a02789d56081a027896120b58201f0787c82ac5e6fb81968ed39885f2c8c435ee21ff5397e18445296586b48b760dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca0087990f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e000a105a182000082d87c9fd8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799ffff821a000fe7291a157c3cd2f5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"action":"Unsuspend","author":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","dropped":[{"by":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","reason":68,"reason_name":"securityInvestigation","since":1797942770000,"until":1798201970000,"why":"its author lifts it"}],"fee":"496404","holds":[],"id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","record_lovelace":"10000000","record_output_index":0,"required_signers":[{"key_hash":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","roles":["author of the hold"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"status":"Active","tx_hash":"09f5ff940121287ea2e83ea0b72aec844f9675699913bb5cabd69dd519e90b4a","valid_from":1797942770000,"valid_to":1797944630000}
+```

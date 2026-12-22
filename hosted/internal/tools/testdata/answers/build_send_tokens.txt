@@ -1,0 +1,19 @@
+# Unsigned Token Transaction Built
+
+**Token:** TestToken
+**Amount:** 17
+**To:** addr1wx434t2jc3m5uhdf7tq05xjdqu3q5z7a2lhrmn5mapsd43srh7ll8
+**Estimated Fee:** 0.170878 AP3X
+**Tx Hash:** 379f2df18b5c996b60a75e9d91c3b491616f461b232dfd45c7f25d08cd63458f
+**Required signers:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` (wallet (inputs and fee))
+
+**Unsigned TX CBOR:**
+```
+84a40081825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c3202018282581d71ab1aad52c4774e5da9f2c0fa1a4d07220a0bdd57ee3dce9be860dac6821a001e8480a1581c11111111111111111111111111111111111111111111111111111111a14954657374546f6b656e11a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e01821a00777682a1581c11111111111111111111111111111111111111111111111111111111a14954657374546f6b656e1901e3021a00029b7e0f01a0f5f6
+```
+
+Non-custodial flow: 1) sign locally with vector_signer_sign { txCbor }; 2) broadcast with vector_submit_transaction { signedTxCbor }; 3) confirm with vector_await_transaction { txHash }.
+
+```json
+{"tx_hash":"379f2df18b5c996b60a75e9d91c3b491616f461b232dfd45c7f25d08cd63458f","fee":"170878","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs and fee)"]}]}
+```

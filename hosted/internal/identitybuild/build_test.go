@@ -117,7 +117,7 @@ func tokenValue(amount int64, policy, id string) map[string]any {
 
 func fixtureNodeParameters(t *testing.T) map[string]any {
 	t.Helper()
-	raw, err := os.ReadFile("../../../packages/builder/test/fixtures/protocol-params.fixture.json")
+	raw, err := os.ReadFile("../testdata/protocol-params.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func fixtureBuilder(t *testing.T) (*builder, *identityNode) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Same accepting Module-1 script as identity-world.ts. The identity and legacy scripts are real.
+	// A Module-1 stand-in that accepts every withdrawal. The identity and legacy scripts are real.
 	always := common.PlutusV3Script{0x45, 0x01, 0x01, 0x00, 0x24, 0x99}
 	m1 := always.Hash().String()
 	configDatum, err := p.Encode(p.Bytes(m1))

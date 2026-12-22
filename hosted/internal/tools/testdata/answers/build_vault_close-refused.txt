@@ -1,0 +1,5 @@
+Failed to build vault close: Vault fbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfb#0 is not an unspent output on the node: it has been spent or closed, or it is not confirmed yet.
+
+**Troubleshooting Tips:**
+1. Only the owner can close a vault: its principal key, or the agent owner's controller key
+2. The wallet needs about 1 AP3X for the fee and one pure output of at least 5 AP3X as collateral

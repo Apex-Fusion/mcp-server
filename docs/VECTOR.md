@@ -7,8 +7,8 @@ The Vector MCP Server exposes blockchain tools that AI agents can use to interac
 ## Prerequisites
 
 1. A Vector wallet address that holds your AP3X - the tools below are keyless and take no mnemonic; signing happens separately via your local signer
-2. Access to Vector network endpoints (Ogmios, submit API, Koios)
-3. Node.js >= 14.0.0
+2. A server: a hosted instance, or your own one with access to the Vector network endpoints (Ogmios, submit API, Koios). The server needs no Node.js; see the [README](../README.md)
+3. A local signer to sign transactions. `npx -y @apexfusion/vector-mcp-signer` needs Node.js 22 or later
 
 ## Tools
 
@@ -265,7 +265,7 @@ and [docs/architecture/non-custodial-split.md](architecture/non-custodial-split.
 |---------|-----|----------|
 | Ogmios | ogmios.vector.testnet.apexfusion.org | HTTP JSON-RPC + WebSocket |
 | Submit API | submit.vector.testnet.apexfusion.org/api/submit/tx | HTTP POST (CBOR) |
-| Koios | koios.vector.testnet.apexfusion.org | REST API |
+| Koios | v2.koios.vector.testnet.apexfusion.org | REST API |
 | Explorer | vector.testnet.apexscan.org | Web UI |
 
 ## Error Handling

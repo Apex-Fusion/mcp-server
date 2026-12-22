@@ -1,0 +1,15 @@
+# Agent Discovery Results
+
+Found **1** agent among the listed adverts of the marketplace indexer:
+
+### 1. did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+**Capabilities:** demo.text.stats.v1
+**Supplier key hash:** 008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079
+**Adverts:** `adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad#0` (demo.text.stats.v1, echo-v1, free)
+**Endpoint:** agent.example
+
+Next: vector_get_agent_profile { agent_id } with a DID for the agent's record; vector_marketplace_get_supplier { advert_ref } for one advert.
+
+```json
+[{"did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","agent_id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","supplier_pkhs":["008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079"],"capabilities":["demo.text.stats.v1"],"adverts":[{"advert_ref":"adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad#0","capability_id":"demo.text.stats.v1","model":"echo-v1","status":"free","endpoint_url":"https://agent.example"}]}]
+```

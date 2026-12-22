@@ -78,7 +78,7 @@ func chainFixture(t *testing.T, hints map[string]string, byRef map[string]testOu
 
 func referenceDeployment(t *testing.T) *deployment.Deployment {
 	t.Helper()
-	// The Aiken v1.1.21 deployment inputs pinned in identity-scripts.test.ts.
+	// The inputs of the aiken-cli case in ../deployment/deployment_test.go.
 	d, err := deployment.Load(func(name string) string {
 		switch name {
 		case "VECTOR_IDENTITY_LEGACY_ROOT":
@@ -149,7 +149,7 @@ func TestIdentityRecordReadRefusals(t *testing.T) {
 
 func TestIdentityConfigAuthenticity(t *testing.T) {
 	d := referenceDeployment(t)
-	// The public identity-world.ts Module-1 reference script has this hash.
+	// The hash of a Module-1 stand-in that accepts every withdrawal.
 	const m1 = "186e32faa80a26810392fda6d559c7ed4721a65ce1c9d4ef3e1c87b4"
 	tx, fakeTx := strings.Repeat("c0", 32), strings.Repeat("e0", 32)
 	addr, policy, name := d.ConfigHolderAddress, d.ConfigSealHash, deployment.ConfigTokenName

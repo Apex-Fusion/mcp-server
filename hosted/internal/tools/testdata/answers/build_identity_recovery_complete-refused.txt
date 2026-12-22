@@ -1,0 +1,6 @@
+Failed to build recovery completion: did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae has no pending recovery to complete.
+
+**Troubleshooting Tips:**
+1. vector_resolve_did { did } shows the record: its controller, keys, parties (in order, from index 0), holds, status and pending recovery
+2. The recovery completes only when its effective_after is at or before the start of the validity window
+3. The wallet needs about 1 AP3X for the fee and one pure AP3X output of at least 5 AP3X as collateral

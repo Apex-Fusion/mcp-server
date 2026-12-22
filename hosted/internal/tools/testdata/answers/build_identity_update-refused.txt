@@ -1,0 +1,6 @@
+Failed to build identity update: The update changes nothing: give at least one field to change.
+
+**Troubleshooting Tips:**
+1. vector_resolve_did { did } shows the record: its controller, keys, parties (in order, from index 0), holds, status and pending recovery
+2. Each new key, each new or changed party and each party removed without an ended notice signs in turn after the controller
+3. The wallet needs about 1 AP3X for the fee and one pure AP3X output of at least 5 AP3X as collateral

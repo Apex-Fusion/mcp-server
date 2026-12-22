@@ -56,7 +56,7 @@ jobs:
               await new Promise(done => setTimeout(done, 10_000));
             }
 
-  build-images:
+  build-image:
     needs: checked-commit
     runs-on: self-hosted
     timeout-minutes: 20
@@ -85,13 +85,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and publish the TypeScript image for self-hosting
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ghcr.io/apex-fusion/web3-mcp:${{ needs.checked-commit.outputs.sha }}
-
       - name: Build and publish the hosted Go image
         id: go
         uses: docker/build-push-action@v6
@@ -104,7 +97,7 @@ jobs:
             org.opencontainers.image.revision=${{ needs.checked-commit.outputs.sha }}
 
   deploy-testnet:
-    needs: [checked-commit, build-images]
+    needs: [checked-commit, build-image]
     runs-on: self-hosted
     timeout-minutes: 30
     environment: testnet
@@ -112,8 +105,8 @@ jobs:
       contents: read
     env:
       CHECKED_SHA: ${{ needs.checked-commit.outputs.sha }}
-      DIGEST: ${{ needs.build-images.outputs.digest }}
-      TOOLS: ${{ needs.build-images.outputs.tools }}
+      DIGEST: ${{ needs.build-image.outputs.digest }}
+      TOOLS: ${{ needs.build-image.outputs.tools }}
     steps:
       - uses: actions/checkout@v4
         with:

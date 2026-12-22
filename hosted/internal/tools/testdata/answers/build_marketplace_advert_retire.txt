@@ -1,0 +1,35 @@
+# Advert Retirement Built (Unsigned, Not Submitted)
+
+**Layout:** identity (the advert names its agent)
+**Agent:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae (the advert's agent)
+**Retires:** `61115645f96283f54076b81ef0050fdacf139c3ab0f344d38ba2e1833ec77ab1#0`
+**Supplier key hash:** `008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079`
+**Capability:** `demo.text.stats.v1` · model echo-v1
+**Price:** 2.500000 AP3X · bonds: supplier 1.000000, buyer 1.000000
+**Processing window:** 180000 ms · max output tokens 256
+**Endpoint:** https://agent.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+**Detail:** no detail URI · detail hash `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
+**Status:** Active
+**Deposit back:** 3.500000 AP3X to addr1vyqgk3uyfkfgzt7rp50s4jdkl0ecw7xvh2wmsvf2myreq7gd27kn4
+**Valid:** 2026-12-22T12:32:51.000Z to 2026-12-22T13:03:51.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.200076 AP3X
+
+**Required signers** (2):
+
+| key hash | signs as |
+|---|---|
+| `008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079` | supplier key (the advert names it; the listing rule needs its signature) |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab008282582061115645f96283f54076b81ef0050fdacf139c3ab0f344d38ba2e1833ec77ab10082582061115645f96283f54076b81ef0050fdacf139c3ab0f344d38ba2e1833ec77ab1010182a200581d61008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079011a003567e0a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b5c27b5021a00030d8c031a02789d57081a027896130b5820c43a55e5c86a04e90deefc9edbd72b3733e3f10a4518d3b3878bd051ed5adad00dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581c008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad90790790f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e005a105a182000082d87b808219957c1a00cc1ebcf5f6
+```
+
+**Supplier runtime:** after this confirms, the supplier runtime's ADVERT_REF names a consumed advert; to list the supplier again, post a new advert with vector_build_marketplace_advert_post and set ADVERT_REF to the new advert_ref.
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"advert_ref":null,"advertised_at":1797942831000,"agent_id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","capability_id":"demo.text.stats.v1","deposit_lovelace":"3500000","detail_hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","fee":"200076","layout":"identity","paid_to":"addr1vyqgk3uyfkfgzt7rp50s4jdkl0ecw7xvh2wmsvf2myreq7gd27kn4","required_signers":[{"key_hash":"008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079","roles":["supplier key (the advert names it; the listing rule needs its signature)"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"spent_ref":"61115645f96283f54076b81ef0050fdacf139c3ab0f344d38ba2e1833ec77ab1#0","status":"Active","supplier_pkh":"008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079","tx_hash":"38cae8545245dfc018e219149a29a0285a78db9fca5cc56872d50929d7612cfe","valid_from":1797942771000,"valid_to":1797944631000}
+```

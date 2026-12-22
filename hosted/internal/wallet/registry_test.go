@@ -14,8 +14,7 @@ import (
 )
 
 func TestWalletLegacyDeregistration(t *testing.T) {
-	// The audited address, datum, owner wallet and largest-extra-input case
-	// come from registry-build.test.ts. Only the deposit is changed to test
+	// A record of the audited registry. Only the deposit is changed to test
 	// that the response uses the spent coin amount, not the protocol floor.
 	const registry = "addr1wxlp5z3fztdpsp6ha57dvx6khw82kqvgcxwu8s8rjykjcqghprf42"
 	key := walletKeyOfFixture(t)

@@ -200,7 +200,7 @@ func TestToolSchemaAndRollingQuota(t *testing.T) {
 
 		time.Sleep(250 * time.Millisecond)
 		first := time.Now()
-		// Like the TypeScript input schema, strip undeclared fields before
+		// The input schema strips undeclared fields before
 		// decoding into a handler's case-insensitive Go struct.
 		args := `{"txHash":"read","timeoutSeconds":1.5,"TXHASH":"ignored"}`
 		admitted := call(sid, args)

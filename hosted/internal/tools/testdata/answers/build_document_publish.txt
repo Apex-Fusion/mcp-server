@@ -1,0 +1,26 @@
+# Document Publish Built (Unsigned, Not Submitted)
+
+**Document URI:** vector-tx:21TAGnE-ltzsaL1sfeZS0tKXe23m7oXhUmW6SOfeiZ8
+**Document hash:** 6c61ea956e4a86e8064eefae4c26c921a5cfee02124b146402a0c275135e3507 (blake2b-256 of the exact bytes)
+**Document:** 24 bytes in 1 chunks, type claim, media type application/json, metadata label 22084
+**Valid:** 2026-12-22T12:32:50.000Z to 2026-12-22T13:03:50.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.170113 AP3X
+
+**Required signers** (1):
+
+| key hash | signs as |
+|---|---|
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84a70081825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32000181a200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b98317f021a00029881031a02789d560758208d6bc808f879dc748f605b8117bebd2f80c3e2dfa94ee4d5da52baa2b816bb01081a027896120f01a0f5a1195644a461648178187b22636c61696d223a2263686172676564206f6e6365227d616d706170706c69636174696f6e2f6a736f6e617465636c61696d617601
+```
+
+The URI names this transaction. Use it only after the transaction is on chain: submit it, wait for the confirmation, then give the URI and the hash to the claim or challenge tool. vector_get_document { uri } reads the document back and checks its hash.
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"chunks":1,"document_bytes":24,"document_hash":"6c61ea956e4a86e8064eefae4c26c921a5cfee02124b146402a0c275135e3507","fee":"170113","label":22084,"media_type":"application/json","required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"tx_hash":"db54c01a713e96dcec68bd6c7de652d2d2977b6de6ee85e15265ba48e7de899f","type":"claim","uri":"vector-tx:21TAGnE-ltzsaL1sfeZS0tKXe23m7oXhUmW6SOfeiZ8","valid_from":1797942770000,"valid_to":1797944630000}
+```

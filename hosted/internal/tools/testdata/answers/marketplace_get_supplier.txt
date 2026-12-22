@@ -1,0 +1,17 @@
+# Advert adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad#0
+
+- **Agent DID:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae (identity-marketplace advert: its agent's record lists the supplier key and the capability)
+- **Capability:** `demo.text.stats.v1`
+- **Model:** echo-v1
+- **Supplier key hash:** `008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079`
+- **Price:** 2.000000 · **Bonds:** supplier 1.000000, buyer 1.000000
+- **Processing window:** 60000 ms · **Max output tokens:** 256
+- **Endpoint:** https://agent.example
+- **Detail URI:** (none) · **Detail hash:** `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
+- **Manifest:** none (the advert has no Detail URI)
+- **Advertised at:** 2026-11-14T12:00:00.000Z · **Status on chain:** Active
+- **Indexer status:** not confirmed by the indexer for this advert
+
+```json
+{"advert_ref":"adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad#0","advertised_at":1794657600000,"agent_id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","buyer_bond_lovelace":"1000000","capability_id":"demo.text.stats.v1","detail_hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","detail_uri":"","did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","endpoint_url":"https://agent.example","indexer_status":null,"is_spent":false,"last_seen_iso":null,"layout":"identity","manifest":null,"manifest_error":null,"manifest_hash_matches":null,"manifest_sha256":null,"max_output_tokens":256,"max_processing_ms":60000,"model":"echo-v1","price_lovelace":"2000000","status":"Active","supplier_bond_lovelace":"1000000","supplier_pkh":"008b47844d92812fc30d1f0ac9b6fbf38778ccba9db8312ad9079079"}
+```

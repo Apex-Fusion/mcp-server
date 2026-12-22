@@ -30,7 +30,7 @@ const moduleSlotZero = 1756485600000
 
 func moduleFixture(t *testing.T, name string, target any) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("../../../packages/builder/test/fixtures", name))
+	data, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func (u moduleFixtureOutput) wire() map[string]any {
 func moduleFixtureClient(t *testing.T, outputs []moduleFixtureOutput, other http.HandlerFunc) *provider.Client {
 	t.Helper()
 	var fixture struct{ CostModels map[string][]int64 }
-	moduleFixture(t, "protocol-params.fixture.json", &fixture)
+	moduleFixture(t, "../../testdata/protocol-params.json", &fixture)
 	params := map[string]any{
 		"minFeeCoefficient": 45, "minFeeConstant": 156253, "maxTransactionSize": 16384, "maxValueSize": 5000,
 		"stakeCredentialDeposit": 500_000_000, "stakePoolDeposit": 5_000_000_000_000, "minUtxoDepositCoefficient": 4310,
@@ -399,7 +399,7 @@ func (ctx juryWaitingContext) Done() <-chan struct{} {
 
 func TestJuryConfigWaitAndRetry(t *testing.T) {
 	m, refs := moduleMainnetReferences(t)
-	sources := jurySources{Module1: "../../../packages/builder/test/fixtures/module1-mainnet-manifest.json"}
+	sources := jurySources{Module1: "testdata/module1-mainnet-manifest.json"}
 	node := moduleFixtureClient(t, refs, nil)
 	base := node.HTTP.Transport
 	var calls atomic.Int32

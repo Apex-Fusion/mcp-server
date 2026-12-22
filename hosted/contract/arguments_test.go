@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -34,6 +35,14 @@ func toolArguments(t *testing.T, name string) (*contract.Arguments, json.RawMess
 		t.Fatal(err)
 	}
 	return rules, schema
+}
+
+// The server is keyless. No tool may ask its caller for key material.
+func TestNoToolTakesKeyMaterial(t *testing.T) {
+	words := regexp.MustCompile(`(?i)mnemonic|bip-?39|(seed|recovery)[ _-]?(phrase|words)|(private|secret|signing)[ _-]?key`)
+	if found := words.Find(contract.ToolSchemas); found != nil {
+		t.Fatalf("a tool names key material: %s", found)
+	}
 }
 
 func TestMarketplacePayloadBytes(t *testing.T) {

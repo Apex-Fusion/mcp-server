@@ -1,0 +1,29 @@
+# Reputation Stake Increase Built (Unsigned, Not Submitted)
+
+**Stake ref (after submit):** `4b263321e78a64ee4ae442fbff1cfb0ceae1a7cc5d7d13e758536d00aadab82d#0` (replaces `a264eec9e1150e5ef1854a8ddd569be28b332319a3035066794ca6eca04d8a14#0`)
+**Agent:** `did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3`
+**Added:** 5.250000 AP3X
+**Stake now:** 17.250000 AP3X counted, 17.250000 AP3X in the output
+**Owner key:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e`
+**Controller key:** `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e`
+**Stake time (last_updated):** 2026-12-22T13:03:56.000Z
+**Next change:** a decrease or a capability update from 2026-12-23T13:03:56.000Z
+**Valid:** 2026-12-22T12:32:56.000Z to 2026-12-22T13:03:56.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.438281 AP3X
+
+**Required signers** (1):
+
+| key hash | signs as |
+|---|---|
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | controller of did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3 (the validator reads controll…; owner of the stake (the validator reads owner_credential); wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab0082825820a264eec9e1150e5ef1854a8ddd569be28b332319a3035066794ca6eca04d8a1400825820a264eec9e1150e5ef1854a8ddd569be28b332319a3035066794ca6eca04d8a14010182a300581d71fad945ab20f61a58fbdf6a33a8f491899b7dd4167fb64200bc06042401821a010736d0a1581cfad945ab20f61a58fbdf6a33a8f491899b7dd4167fb64200bc060424a158207273746b5f47f43cec5e12084b7887b7fb2d2f7d93038a7fae215bd7aef2662101028201d81858a9d8799f5820a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3d8799f581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716eff1a010736d09f5264656d6f2e746578742e73746174732e76315464656d6f2e746578742e73756d6d6172792e7631ff1b000001a29dd9f2600080d8799f582097cff88010025d7a81b133a629862050ff2c308e5392cb11b64839d317390ef300ffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a761e23b4021a0006b009031a02789d5c081a027896180b5820c6b6bef62fe15ec7c591409fdedf86a56e065236f43f21effbfffae77e8841630dd9010281825820f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2010ed9010281581cc20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e0f01111a004c4b4012d90102848258200add1592bdf312fede7f66c48835dee17638af884d37e7246b2bab7e01752ae000825820bcd480d70063e2c7be3c9df2447b67a764e180fc73a3cd3481000a62fcd713d300825820f194fa5a853e2a775fac5f8091b6d9d412adcfe6c5845512fa3304b00ebc7a44008258207e0000017e0000017e0000017e0000017e0000017e0000017e0000017e00000100a105a182000082d87a80821a000bb2ef1a0eb6b6b0f5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"added_lovelace":"5250000","controller_key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","did":"did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3","fee":"438281","last_updated":1797944636000,"owner_key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","previous_ref":"a264eec9e1150e5ef1854a8ddd569be28b332319a3035066794ca6eca04d8a14#0","ready_at":1798031036000,"required_signers":[{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["controller of did:vector:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3 (the validator reads controller_signed)","owner of the stake (the validator reads owner_credential)","wallet (inputs, fee and collateral)"]}],"stake_amount":"17250000","stake_id":"97cff88010025d7a81b133a629862050ff2c308e5392cb11b64839d317390ef3#0","stake_lovelace":"17250000","stake_ref":"4b263321e78a64ee4ae442fbff1cfb0ceae1a7cc5d7d13e758536d00aadab82d#0","tx_hash":"4b263321e78a64ee4ae442fbff1cfb0ceae1a7cc5d7d13e758536d00aadab82d","valid_from":1797942776000,"valid_to":1797944636000}
+```

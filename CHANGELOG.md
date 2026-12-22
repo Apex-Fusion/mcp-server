@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Removed
+
+- **The TypeScript code.** This release removes the TypeScript builder, the shared package, the TypeScript signer that
+  was the reference for the Go signer, the npm workspace and the `ghcr.io/apex-fusion/web3-mcp` image for
+  self-hosting. That image gets no new tags.
+  - A self-hoster runs the Go server: `docker compose up -d --build`, `docker build -t vector-mcp hosted`, a build from
+    source, or the public image `ghcr.io/apex-fusion/web3-mcp-go:<commit sha>`. The server reads no `.env` file. See
+    [Self-hosting](README.md#self-hosting).
+  - The last commit with the removed code is `24826aa`.
+
 ### Added
 
 - The hosted Go builder now reuses Ogmios connections and checks the ledger epoch

@@ -1,0 +1,11 @@
+# Marketplace capabilities
+
+| capability_id | suppliers |
+|---|---|
+| `demo.text.stats.v1` | 1 |
+
+Next: vector_marketplace_list_suppliers { capability_id }.
+
+```json
+[{"capability_id":"demo.text.stats.v1","supplier_count":1}]
+```

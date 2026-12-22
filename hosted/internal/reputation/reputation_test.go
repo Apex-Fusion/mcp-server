@@ -23,8 +23,7 @@ import (
 )
 
 func TestStakeCBOR(t *testing.T) {
-	fixture := readFixture(t, "reputation-golden.fixture.ts")
-	captured := fixtureHex(t, fixture, "export const LIVE_STAKE_UTXO:", "datum: '")
+	captured := fixtureHex(t, "stake")
 	datum, err := decodeStakeDatum(captured)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +41,7 @@ func TestStakeCBOR(t *testing.T) {
 }
 
 // Run the actual published validator for the mint and each spend, with the
-// parameters and reference output from the TypeScript chain capture.
+// parameters and the reference outputs of the mainnet deployment.
 func TestStakeLifecycle(t *testing.T) {
 	world, d := reputationWorld(t)
 	client := world.client(t)
@@ -207,8 +206,7 @@ func TestStakeLifecycle(t *testing.T) {
 }
 
 func TestStakeReadChecksTokenDatumAndValue(t *testing.T) {
-	fixture := readFixture(t, "reputation-golden.fixture.ts")
-	raw := fixtureHex(t, fixture, "export const LIVE_STAKE_UTXO:", "datum: '")
+	raw := fixtureHex(t, "stake")
 	id := "4e1272ee30e5bdf5ad75be55553563a7056ab228295c70ffda988892da4a8fe9"
 	hash := "48d4ce7bbd9141a0e5787af08a2cb14aa6c75b64134f874fa64bc8a4155eb6ad"
 	row := map[string]any{
@@ -372,7 +370,11 @@ func reputationWorld(t *testing.T) (*fixtureNode, *deployment.Deployment) {
 	var protocol struct {
 		Models map[string][]int64 `json:"costModels"`
 	}
-	if err := json.Unmarshal([]byte(readFixture(t, "protocol-params.fixture.json")), &protocol); err != nil {
+	source, err := os.ReadFile("../testdata/protocol-params.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(source, &protocol); err != nil {
 		t.Fatal(err)
 	}
 	world := &fixtureNode{rows: make(map[string]*fixtureOutput), params: map[string]any{
@@ -383,12 +385,11 @@ func reputationWorld(t *testing.T) (*fixtureNode, *deployment.Deployment) {
 		"maxExecutionUnitsPerTransaction": map[string]int64{"memory": 16_000_000, "cpu": 10_000_000_000},
 		"plutusCostModels":                protocol.Models,
 	}}
-	golden := readFixture(t, "reputation-golden.fixture.ts")
 	scriptTx, _, _ := strings.Cut(scriptRef, "#")
 	script := world.add(scriptTx, 0, fixtureAddress(t, common.AddressTypeKeyNone, strings.Repeat("00", 28)), 53_577_610, "", "", "")
-	script.Script = map[string]string{"language": "plutus:v3", "cbor": hex.EncodeToString(fixtureHex(t, golden, "export const REPUTATION_SCRIPT_CBOR =", "'"))}
-	world.add(paramsFixtureRef, 0, paramsAddress, 3_000_000, paramsPolicy, paramsName, hex.EncodeToString(fixtureHex(t, golden, "export const PARAMS_UTXO:", "datum: '")))
-	world.add(crossFixtureRef, 0, paramsAddress, 3_000_000, refsPolicy, refsName, hex.EncodeToString(fixtureHex(t, golden, "export const CROSS_REFS_UTXO:", "datum: '")))
+	script.Script = map[string]string{"language": "plutus:v3", "cbor": hex.EncodeToString(fixtureHex(t, "script"))}
+	world.add(paramsFixtureRef, 0, paramsAddress, 3_000_000, paramsPolicy, paramsName, hex.EncodeToString(fixtureHex(t, "params")))
+	world.add(crossFixtureRef, 0, paramsAddress, 3_000_000, refsPolicy, refsName, hex.EncodeToString(fixtureHex(t, "crossRefs")))
 	return world, &deployment.Deployment{IdentityHash: identityPolicy, IdentityAddress: fixtureAddress(t, common.AddressTypeScriptNone, identityPolicy)}
 }
 
@@ -485,23 +486,19 @@ func fixtureAddress(t *testing.T, kind uint8, hash string) string {
 	return addr.String()
 }
 
-func readFixture(t *testing.T, file string) string {
+func fixtureHex(t *testing.T, name string) []byte {
 	t.Helper()
-	raw, err := os.ReadFile("../../../packages/builder/test/fixtures/" + file)
+	source, err := os.ReadFile("testdata/mainnet.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(raw)
-}
-
-func fixtureHex(t *testing.T, fixture, declaration, field string) []byte {
-	t.Helper()
-	_, rest, _ := strings.Cut(fixture, declaration)
-	_, rest, _ = strings.Cut(rest, field)
-	value, _, _ := strings.Cut(rest, "'")
-	raw, err := hex.DecodeString(value)
+	var fixture map[string]string
+	if err := json.Unmarshal(source, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := hex.DecodeString(fixture[name])
 	if err != nil || len(raw) == 0 {
-		t.Fatalf("Cannot read fixture CBOR for %s", declaration)
+		t.Fatalf("Cannot read fixture CBOR for %s", name)
 	}
 	return raw
 }

@@ -1,0 +1,29 @@
+# Suspension Built (Unsigned, Not Submitted)
+
+**DID:** did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+**Action:** Suspend: the Accountable Party (key hash 8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799) at index 3 puts a hold (securityInvestigation (68)) until 2026-12-25T12:32:50.000Z; the holds of 0 other authors stay; status Suspended
+**Record output:** #0 at addr1wxtuk36rvuxf0qwc6hxheez8f38l2rfn5d3vdr3e4fycwtcujhrtg, 10.000000 AP3X
+**New hold:** key hash 8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799, securityInvestigation (68), 2026-12-22T12:32:50.000Z to 2026-12-25T12:32:50.000Z
+**Holds kept:** none
+**Holds dropped:** none
+**New status:** Suspended (1 in the hold list)
+**Valid:** 2026-12-22T12:32:50.000Z to 2026-12-22T13:03:50.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.511514 AP3X
+
+**Required signers** (2):
+
+| key hash | signs as |
+|---|---|
+| `8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799` | acting party 3 (Accountable) |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ab0082825820914c9e9432de98bf64536238c965fe771ed5c23bb568da417718fdf0839ad12800825820914c9e9432de98bf64536238c965fe771ed5c23bb568da417718fdf0839ad128010182a300581d7197cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872f01821a00989680a1581c97cb4743670c9781d8d5cd7ce4474c4ff50d33a362c68e39aa49872fa15820aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae01028201d8185901fed8799f58208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c9fd8799fd8798058208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394181bd87a80ffff9fd8799fd87980d87b80d87a801b000001a144955600d87a8003d87a80ffd8799fd87d80d8799f581cb89520cd956f7b0adbba16df0d26bd015a427955e3bf8faae069118dffd87a801b000001a144955600d87a8004d87a80ffd8799fd87d80d8799f581cfd5939fb5601e5b41eee666dba14c0a7d151d4cd9b0e16691ce3a9a4ffd87a801b000001a144955600d87a8004d87a80ffd8799fd87980d8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799ffd87a801b000001a144955600d87a8003d87a80ffff02d8799fd8799f58208a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f171b000001a2c1e65ef0ffffd87980034a54657374204167656e7456416e206167656e7420666f722074686520746573747346637573746f6d5568747470733a2f2f6167656e742e6578616d706c659f5264656d6f2e746578742e73746174732e7631ff1b000001a144955600d87a9f9fd8799fd8799f581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799ff18441b000001a29dbd79501b000001a2ad308d50ffffffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b83a5d0021a0007ce1a031a02789d56081a027896120b5820d0befc7c7cafaec6e03c53d11b0ecaa60e5b1dfd66d58062128193dd19d7818c0dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010281581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca0087990f01111a004c4b4012d9010281825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e000a105a182000082d87b9fd87a9f03ffff821a001202671a186a7b07f5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"action":"Suspend","did":"did:vector:aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","dropped":[],"fee":"511514","hold":{"by":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","reason":68,"reason_name":"securityInvestigation","since":1797942770000,"until":1798201970000},"holds":[{"by":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","reason":68,"reason_name":"securityInvestigation","since":1797942770000,"until":1798201970000}],"id":"aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae","record_lovelace":"10000000","record_output_index":0,"required_signers":[{"key_hash":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","roles":["acting party 3 (Accountable)"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"tx_hash":"5995a88611291beac54998aa47c3be3447df3fdc96bde6bf7fd9a3605aab8341","valid_from":1797942770000,"valid_to":1797944630000}
+```

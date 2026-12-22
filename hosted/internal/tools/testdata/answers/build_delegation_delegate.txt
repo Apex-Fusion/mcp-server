@@ -1,0 +1,33 @@
+# Delegation Built (Unsigned, Not Submitted)
+
+**Delegation:** 6ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0 (from the seed e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32#0: if that output is spent first, build again for a new identifier)
+**Delegator:** did:vector:dededededededededededededededededededededededededededededededede
+**Delegate:** did:vector:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3, delegate key 049f5171ace4a410fc97f3c5de45d19ef8ee62bfdf56658f51cae9ef
+**Chain:** sub-delegation of dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd (depth 2)
+**Actions:** marketplace.hire.v1
+**Resources:** script:842c1a9ee8a9d6da7dd60319e18c2c31c78e3fd11c1e3d3ccf7db6f2
+**Period:** 2026-12-22T00:33:45.000Z to 2026-12-29T12:33:45.000Z
+**Further levels:** 1
+**Value limit:** 7.000000 AP3X per payment, 18.000000 AP3X per period of 86400000 ms
+**Delegation output:** #0 at addr1wydpkys2caray4mdnqrd6j8kdlhqrwdng80petryx3cgfxc64jqfm, 2.387740 AP3X (the ledger minimum; undelegate returns it)
+**Valid:** 2026-12-22T12:32:51.000Z to 2026-12-22T13:03:51.000Z (every signature and the submit must happen before the end)
+**Estimated fee:** 0.436340 AP3X
+
+**Required signers** (3):
+
+| key hash | signs as |
+|---|---|
+| `8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799` | delegate key of the parent delegation dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd (did:vector:dede… |
+| `049f5171ace4a410fc97f3c5de45d19ef8ee62bfdf56658f51cae9ef` | delegate key (did:vector:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3) |
+| `c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e` | wallet (inputs, fee and collateral) |
+
+**Unsigned TX CBOR:**
+```
+84ac0081825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32000182a300581d711a1b120ac747d2576d9806dd48f66fee01b9b341de1cac643470849b01821a00246f1ca1581c1a1b120ac747d2576d9806dd48f66fee01b9b341de1cac643470849ba158206ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae001028201d818590117d8799fd87a9f5820dedededededededededededededededededededededededededededededededeffd8799f5820ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddff5820c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3581c049f5171ace4a410fc97f3c5de45d19ef8ee62bfdf56658f51cae9ef9f536d61726b6574706c6163652e686972652e7631ff9f583f7363726970743a3834326331613965653861396436646137646436303331396531386332633331633738653366643131633165336433636366376462366632ff1b000001a29b2b22281b000001a2c1cad4280201d87a80d8799fd8799f1a006acfc01a0112a8801a05265c00ffffffa200581d61c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e011a3b6fb270021a0006a874031a02789d57081a0278961309a1581c1a1b120ac747d2576d9806dd48f66fee01b9b341de1cac643470849ba158206ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0010b5820e60b5836d782091d1f83ab4ea79703da1ceb5226588e72d032bb6cfea317afce0dd9010281825820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32010ed9010282581c8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799581c049f5171ace4a410fc97f3c5de45d19ef8ee62bfdf56658f51cae9ef0f01111a004c4b4012d9010284825820e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e002825820d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d100825820050505050505050505050505050505050505050505050505050505050505050500825820c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c400a105a182010082d8799fd8799f5820e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c3200ffff821a0016803a1a1ba425bcf5f6
+```
+
+Each key holder in the list signs in turn with vector_signer_sign { txCbor }, passing on the CBOR that the previous signer returned (the signer keeps the witnesses already present). Then broadcast with vector_submit_transaction { signedTxCbor } and confirm with vector_await_transaction { txHash }.
+
+```json
+{"actions":["marketplace.hire.v1"],"delegate_did":"did:vector:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3","delegate_key_hash":"049f5171ace4a410fc97f3c5de45d19ef8ee62bfdf56658f51cae9ef","delegation":"6ade81a419047dff2f38f0cc51797df5de7bda8ca2e8eeef2b47204e32342ae0","delegation_lovelace":"2387740","delegation_output_index":0,"delegator":{"agent_did":"did:vector:dededededededededededededededededededededededededededededededede"},"depth":2,"fee":"436340","not_after":1798547625000,"not_before":1797899625000,"parent":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","purpose":null,"remaining":1,"required_signers":[{"key_hash":"8a95c8ed588306ea88860b54eb0c65e77dfab999789cc5e6ca008799","roles":["delegate key of the parent delegation dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd (did:vector:dededededededededededededededededededededededededededededededede)"]},{"key_hash":"049f5171ace4a410fc97f3c5de45d19ef8ee62bfdf56658f51cae9ef","roles":["delegate key (did:vector:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3)"]},{"key_hash":"c20124396790f82acb7c603552a2b22a12dc8fd0de899b8cdc6c716e","roles":["wallet (inputs, fee and collateral)"]}],"resources":["script:842c1a9ee8a9d6da7dd60319e18c2c31c78e3fd11c1e3d3ccf7db6f2"],"seed":"e17a2ebab8eae3850f959290041b3bef3f3597584f8cf4a728e14777dddb8c32#0","tx_hash":"f4259bc71691dd21c330b4c13ecf4e713abb9dca39004c47c77572da9df63936","valid_from":1797942771000,"valid_to":1797944631000,"value_limit":{"per_tx_lovelace":"7000000","period_ms":86400000,"total_lovelace":"18000000"}}
+```

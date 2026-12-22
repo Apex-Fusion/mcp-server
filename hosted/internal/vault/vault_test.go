@@ -155,7 +155,7 @@ func TestVaultPayWindowAfterWalletAndChainStart(t *testing.T) {
 		refs := map[string][]any{
 			vaultTX: {vaultOut}, advertTX: {row(advertTX, d.AdvertAddress, 2_000_000, advert)}, scriptTX: {scriptOut},
 		}
-		raw, err := os.ReadFile("../../../packages/builder/test/fixtures/protocol-params.fixture.json")
+		raw, err := os.ReadFile("../testdata/protocol-params.json")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -294,7 +294,7 @@ func TestVaultEscrowRefundAndCoinFloor(t *testing.T) {
 	if err != nil || v.kind != returnedKind || !sameOwner(v.owner, owner) {
 		t.Fatalf("A refund must close as Returned for the original owner: %+v, %v", v, err)
 	}
-	// The CML fixture has the same datum and protocol minimum. This is the
+	// The Cardano multiplatform library gives the same datum and minimum. This is the
 	// continuation for a 4 AP3X payment in its first period.
 	next := datum{kind: liveKind, owner: owner, delegation: strings.Repeat("aa", 32), spent: big.NewInt(4_000_000), periodStart: hi}
 	raw, err := next.encode()
