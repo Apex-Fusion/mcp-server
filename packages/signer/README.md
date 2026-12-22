@@ -168,7 +168,7 @@ for the current UTC day.
 | `vector_signer_sign` | Policy-check and sign. Accepts an unsigned transaction or one that other keys signed first: their witnesses stay byte for byte and in their order, and your key gets exactly one witness. Returns signed CBOR. |
 | `vector_signer_get_spend_limits` | Limits, today's committed total, the outflow rule in use, recent decisions. |
 
-No tool accepts key material as a parameter; that is asserted by the smoke test.
+No tool accepts key material as a parameter; a test asserts that.
 
 ## What "net outflow" means
 
@@ -245,10 +245,10 @@ go -C packages/signer build -mod=readonly -trimpath -o ../../build/vector-mcp-si
 ./build/vector-mcp-signer
 ```
 
-For the existing Node entry point, run:
+For the Node entry point, install Go and Node.js, then run:
 
 ```bash
-npm run build -w @apexfusion/vector-mcp-signer
+node packages/signer/build.mjs
 node packages/signer/build/index.js
 ```
 
@@ -275,31 +275,17 @@ self-hosted one.
 
 ## Testing
 
-Use the repo root with Node 22, Go 1.26.10 or later and `npm ci`.
+Use the repo root with Node.js 22 or later and Go 1.26.10 or later.
 
 ```bash
-go -C packages/signer test -mod=readonly ./...
-npm run test:smoke:signer
+go -C packages/signer test -mod=readonly -count=1 ./...
 mkdir -p build
-npm pack -w @apexfusion/vector-mcp-signer --pack-destination "$PWD/build"
-node packages/signer/test/packed.mjs build/apexfusion-vector-mcp-signer-3.1.0.tgz
-go -C packages/signer test -mod=readonly -count=1 -tags signer_archive -run '^TestOfflineBinary$' .
+npm pack ./packages/signer --pack-destination build
+SIGNER_ARCHIVE="$PWD/build/apexfusion-vector-mcp-signer-3.1.0.tgz" \
+  go -C packages/signer test -mod=readonly -count=1 -tags signer_archive .
 ```
 
 Pack releases on a Linux host. The pack step builds all eight targets and
-includes their third-party notices. The archive check runs the same `npx`
-commands from a clean cache against a loopback registry. The last command
-exercises the native Linux build with socket creation prohibited. The
-TypeScript signer under `test/reference` is not part of the release.
-
-```bash
-export VECTOR_SIGNER_MNEMONIC_FILE=/absolute/path/to/testnet-mnemonic.txt
-export VECTOR_SIGNER_AUDIT_LOG_PATH=/absolute/path/to/testnet-audit.json
-export NODE_OPTIONS=--max-old-space-size=12288
-npm run test:integration:signer
-```
-
-Use only a **dedicated, funded Vector testnet** wallet for this optional test.
-The test builds against live chain data. It signs through the local MCP client
-and uses the configured spend budget and audit log. It never submits. CI does
-not run this test.
+includes their third-party notices. The archive test installs the tarball with
+`npx` from clean caches against a loopback registry. On Linux x64 and ARM64,
+the tagged run also tests the native build with socket creation prohibited.
